@@ -277,6 +277,53 @@ input:focus,select:focus{border-color:var(--red);background:#fff}
   .nav-btn{padding:10px 22px;flex-direction:row;gap:8px}
 }
 
+/* ===== MOBILE: visual mais limpo no celular ===== */
+@media (max-width:600px){
+  body{background:#FFFAF0}
+  .app-header{padding:10px 14px;border-bottom-width:2px;box-shadow:0 2px 10px rgba(92,6,11,.18)}
+  .brand-mark{width:32px;height:32px}
+  .brand-big{font-size:17px}
+  .marquee{padding:5px 0;border-bottom-width:2px}
+  main{padding:12px 10px}
+  .month-bar{margin-bottom:10px}
+  .month-title h1{font-size:20px}
+  .icon-btn{width:38px;height:38px;border-width:2px;box-shadow:2px 2px 0 var(--red-deep);font-size:20px;border-radius:10px}
+  .actions{
+    flex-wrap:nowrap;overflow-x:auto;gap:8px;
+    margin:0 -10px 12px;padding:2px 10px 8px;
+    -webkit-overflow-scrolling:touch;scrollbar-width:none;
+  }
+  .actions::-webkit-scrollbar{display:none}
+  .actions .btn{flex:none;padding:9px 13px;font-size:13px}
+  .btn{border-width:2px;box-shadow:2px 2px 0 var(--red-deep);border-radius:10px}
+  .btn:active{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--red-deep)}
+  .grid-wrap{border-width:2px;box-shadow:2px 2px 0 var(--red-deep);border-radius:12px}
+  .escala{font-size:11px}
+  .escala thead th{min-width:30px;padding:5px 3px}
+  .escala thead th .dnum{font-size:12px}
+  .escala tbody th{min-width:112px;max-width:122px;padding:6px 8px;border-right-width:2px}
+  .escala tbody th .ename{font-size:12px}
+  .escala tbody th .erole{font-size:9px}
+  .escala td{min-width:30px;height:38px}
+  .card{border-width:2px;box-shadow:2px 2px 0 var(--red-deep);border-radius:12px;padding:12px}
+  .legend .chip{border-width:2px;padding:3px 9px}
+  .hint{font-size:11px}
+  input[type=text],select,input[type=time]{border-width:2px}
+  .opt{border-width:2px;box-shadow:2px 2px 0 var(--red-deep)}
+  .seg-btn{border-width:2px}
+  .check-line input{width:18px;height:18px}
+  .sheet{border-width:2px}
+  .warn{border-width:2px}
+  .stat{border-width:1px}
+  .avatar,.shift-dot{border-width:2px;width:38px;height:38px;font-size:15px}
+  .mini-btn{padding:5px 8px}
+  .swatch{width:30px;height:30px;border-width:2px}
+  .rchip span{border-width:2px;padding:7px 11px;font-size:13px}
+  .toast{border-width:2px}
+  .cover-row{font-size:13px;padding:8px 10px}
+  .view-title{font-size:22px}
+}
+
 /* ===== PRINT ===== */
 #printArea{display:none}
 @media print{
