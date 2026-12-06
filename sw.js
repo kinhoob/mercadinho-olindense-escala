@@ -1,4 +1,4 @@
-const CACHE = 'escala-olindense-v8';
+const CACHE = 'escala-olindense-v9';
 const CORE = [
   './',
   './index.html',
