@@ -23,6 +23,14 @@
 .rchip input:checked+span{background:#B5101A;color:#FFC55B}
 #empForm select,#empForm input[type=text],#shiftForm select{width:100%;margin-bottom:10px}
 .enote{font-style:italic;opacity:.8}
+.cover-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid #e3d6bb;border-radius:12px;margin-bottom:8px;font-size:14px;font-weight:600;color:#5C060B}
+.escala thead th.holiday{background:#3D9B6C;color:#fff}
+.escala td.holiday{background:#eef7f1}
+#coverCard{margin-bottom:14px}
+#coverCard .t1{font-family:'Bowlby One','Archivo',sans-serif;font-weight:400;color:#7A0A10;font-size:16px;margin-bottom:8px}
+#coverCard select,#coverCard input{margin-bottom:0}
+#sharedView{max-width:1100px;margin:0 auto;padding:0 14px 90px}
+.share-note{font-size:13px;color:#8a7a5a;font-weight:600;margin:4px 0 12px}
 </style>
 </head>
 <body>
@@ -95,10 +103,16 @@
     <div class="actions">
       <button class="btn btn-red" id="genBtn">✦ Gerar escala</button>
       <button class="btn btn-ghost" id="regenBtn">↻ Outra opção</button>
+      <button class="btn btn-ghost" id="shareBtn">Compartilhar</button>
+      <button class="btn btn-ghost" id="personBtn">Por pessoa</button>
       <button class="btn btn-ghost" id="histBtn">Histórico</button>
+      <button class="btn btn-ghost" id="holidayBtn">Feriados</button>
       <button class="btn btn-ghost" id="copyBtn">Copiar</button>
       <button class="btn btn-ghost" id="printBtn">Imprimir</button>
+      <button class="btn btn-ghost" id="backupBtn">Backup</button>
+      <button class="btn btn-ghost" id="restoreBtn">Restaurar</button>
     </div>
+    <input type="file" id="importFile" accept="application/json,.json" hidden>
 
     <div class="grid-wrap" id="gridWrap">
       <table class="escala" id="escalaTable" aria-label="Escala do mês"></table>
@@ -156,11 +170,26 @@
   <!-- VIEW: RESUMO -->
   <section class="view" id="view-resumo">
     <h2 class="view-title">Resumo do mês</h2>
+    <div class="card form-card" id="coverCard">
+      <div class="t1">Cobertura mínima por dia</div>
+      <div id="coverList"></div>
+      <div class="form-row">
+        <select id="coverRole"></select>
+        <select id="coverPeriod"><option value="manha">de manhã</option><option value="tarde">à tarde</option></select>
+      </div>
+      <div class="form-row">
+        <input type="number" id="coverMin" value="1" min="1" max="10" inputmode="numeric" aria-label="Quantidade mínima">
+        <button class="btn btn-red" type="button" id="coverAdd" style="flex:1">Salvar regra</button>
+      </div>
+    </div>
     <div id="warnList" class="warn-list"></div>
     <div class="card-list" id="summaryList"></div>
   </section>
 
 </main>
+
+<!-- SHARED VIEW (link compartilhado, só leitura) -->
+<div id="sharedView" hidden></div>
 
 <!-- BOTTOM NAV -->
 <nav class="bottom-nav">
@@ -208,6 +237,53 @@
     <div class="gen-body">
       <div id="histList"></div>
       <button class="btn btn-ghost btn-block" id="histClose">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL (escala individual) -->
+<div class="sheet-backdrop" id="personBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" style="max-height:85vh;overflow:auto">
+    <div class="sheet-handle"></div>
+    <h3>Copiar escala de uma pessoa</h3>
+    <div class="gen-body">
+      <p class="share-note">Toque no nome para copiar a escala dela pronta pra mandar no privado.</p>
+      <div id="personList" class="sheet-options"></div>
+      <button class="btn btn-ghost btn-block" id="personClose">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL (feriados) -->
+<div class="sheet-backdrop" id="holidayBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" style="max-height:85vh;overflow:auto">
+    <div class="sheet-handle"></div>
+    <h3>Feriados do mês</h3>
+    <div class="gen-body">
+      <p class="share-note">Em feriado a loja abre 7h20 e fecha às 13h. Os nacionais já vêm marcados.</p>
+      <div id="holList"></div>
+      <p class="gen-label">Marcar outro dia</p>
+      <div class="form-row">
+        <input type="number" id="holDay" placeholder="Dia" min="1" max="31" inputmode="numeric" style="max-width:90px">
+        <input type="text" id="holName" placeholder="Nome (ex.: aniversário da loja)" maxlength="30" style="flex:1;margin-bottom:0">
+      </div>
+      <button class="btn btn-red btn-block" id="holAdd">Marcar feriado</button>
+      <button class="btn btn-ghost btn-block" id="holidayClose">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL (compartilhar) -->
+<div class="sheet-backdrop" id="shareBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" style="max-height:85vh;overflow:auto">
+    <div class="sheet-handle"></div>
+    <h3>Compartilhar escala</h3>
+    <div class="gen-body">
+      <p class="share-note">O link carrega a escala como ela está agora (uma foto, não atualiza sozinho). Quem abre só vê, não edita. Mudou a escala? Mande um link novo.</p>
+      <button class="btn btn-red btn-block" id="shareAll">Copiar link da escala inteira</button>
+      <p class="gen-label" style="margin-top:14px">Link individual (abre direto na pessoa)</p>
+      <div id="shareList"></div>
+      <button class="btn btn-ghost btn-block" id="shareClose">Fechar</button>
     </div>
   </div>
 </div>

@@ -17,6 +17,47 @@ const ROLES = ['Caixa', 'Gerente', 'Embalagem', 'Seção', 'Salão', 'Açougue',
 const COVER_ROLES = ['Caixa', 'Açougue', 'Gerente'];
 const PERIODS = { manha: 'Manhã', tarde: 'Tarde', integral: 'Dia todo' };
 const SWATCH_COLORS = ['#FFC55B', '#F0A93B', '#E4572E', '#B5101A', '#7A0A10', '#3D9B6C', '#4A7FD4', '#8A5CB8'];
+const HOLIDAY_CLOSE = '13:00';
+const HOLIDAY_START = '07:20';
+
+/* ---------- feriados (loja fecha às 13h) ---------- */
+function easterDate(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, mm = Math.floor((a + 11 * h + 22 * l) / 451);
+  return new Date(y, Math.floor((h + l - 7 * mm + 114) / 31) - 1, (h + l - 7 * mm + 114) % 31 + 1);
+}
+function dayKey(y, m, d) { return monthKey(y, m) + '-' + String(d).padStart(2, '0'); }
+function nationalHolidays(y) {
+  const out = {};
+  const add = (m, d, n) => { out[dayKey(y, m, d)] = n; };
+  add(1, 1, 'Confraternização Universal'); add(4, 21, 'Tiradentes'); add(5, 1, 'Dia do Trabalho');
+  add(9, 7, 'Independência'); add(10, 12, 'Nossa Senhora Aparecida'); add(11, 2, 'Finados');
+  add(11, 15, 'Proclamação da República'); add(11, 20, 'Consciência Negra'); add(12, 25, 'Natal');
+  const e = easterDate(y);
+  const off = (days, name) => { const dt = new Date(y, e.getMonth(), e.getDate() + days); out[dayKey(dt.getFullYear(), dt.getMonth() + 1, dt.getDate())] = name; };
+  off(-48, 'Carnaval'); off(-47, 'Carnaval'); off(-2, 'Sexta-feira Santa'); off(60, 'Corpus Christi');
+  return out;
+}
+function holidayOf(y, m, d) {
+  const k = dayKey(y, m, d);
+  const custom = state.holidays || {};
+  if (k in custom) return custom[k] || null;
+  return nationalHolidays(y)[k] || null;
+}
+function defaultCoverage() {
+  return [
+    { id: uid(), role: 'Caixa', period: 'manha', min: 2 },
+    { id: uid(), role: 'Caixa', period: 'tarde', min: 2 },
+    { id: uid(), role: 'Gerente', period: 'manha', min: 1 },
+    { id: uid(), role: 'Gerente', period: 'tarde', min: 1 },
+    { id: uid(), role: 'Açougue', period: 'manha', min: 1 },
+    { id: uid(), role: 'Açougue', period: 'tarde', min: 1 },
+    { id: uid(), role: 'Embalagem', period: 'manha', min: 1 },
+    { id: uid(), role: 'Embalagem', period: 'tarde', min: 1 },
+  ];
+}
 
 /* ---------- equipe real (periods: vazio = qualquer turno) ---------- */
 const TEAM = [
@@ -54,6 +95,8 @@ function seedState() {
       { id: uid(), name: 'Dia todo', short: 'D', start: '07:20', end: '20:00', pause: 90,  period: 'integral', color: '#B5101A', text: '#FFFFFF' },
     ],
     schedule: {},
+    coverage: defaultCoverage(),
+    holidays: {},
     month: monthKey(now.getFullYear(), now.getMonth() + 1),
   };
 }
@@ -106,6 +149,12 @@ if (state.rev < 5) {
   state.rev = 5; save();
 }
 if (state.rev < 6) { state.history = state.history || []; state.rev = 6; save(); }
+/* migração: cobertura mínima por turno + feriados */
+if (state.rev < 7) {
+  if (!Array.isArray(state.coverage) || !state.coverage.length) state.coverage = defaultCoverage();
+  if (!state.holidays) state.holidays = {};
+  state.rev = 7; save();
+}
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
@@ -137,6 +186,16 @@ function periodOf(sh) {
 function okShift(e, sh) { return !e.periods.length || e.periods.includes(periodOf(sh)); }
 function usualShift(e, sh) { return okShift(e, sh); }
 function permitted(e, sh) { return okShift(e, sh) || (e.extra || []).includes(periodOf(sh)); }
+/* em feriado a loja fecha às 13h: todo mundo que trabalha vem cedo, sem alerta de disponibilidade */
+function permittedOn(e, sh, y, m, d) { return holidayOf(y, m, d) ? true : permitted(e, sh); }
+function coversOn(e, sid, period, hol) {
+  if (!sid || sid === 'folga' || sid === 'ferias') return false;
+  const sh = shiftById(sid);
+  if (!sh) return false;
+  if (hol) return true; // em feriado todo turno vira 7h20-13h
+  const p = periodOf(sh);
+  return p === period || p === 'integral';
+}
 function availText(e) {
   if (!e.periods.length) return 'qualquer turno';
   let t = e.periods.map(p => PERIODS[p].toLowerCase()).join(' + ');
@@ -151,13 +210,24 @@ function monthParts() { const [y, m] = state.month.split('-').map(Number); retur
 function daysInMonth(y, m) { return new Date(y, m, 0).getDate(); }
 function weekday(y, m, d) { return new Date(y, m - 1, d).getDay(); }
 function fmtHour(t) { return t.replace(':', 'h').replace(/h00$/, 'h'); }
-function hoursOf(sh, e) {
+function hoursOf(sh, e, y, m, d) {
+  if (y !== undefined && holidayOf(y, m, d)) {
+    // feriado: 7h20 às 13h, sem descontar pausa
+    const [h1, m1] = HOLIDAY_START.split(':').map(Number);
+    const [h2, m2] = HOLIDAY_CLOSE.split(':').map(Number);
+    return ((h2 * 60 + m2) - (h1 * 60 + m1)) / 60;
+  }
   const [h1, m1] = sh.start.split(':').map(Number);
   const [h2, m2] = sh.end.split(':').map(Number);
   let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
   if (mins <= 0) mins += 24 * 60;
   const p = (sh.pause && e && e.pause != null) ? e.pause : (sh.pause || 0);
   return Math.max(0, mins - p) / 60;
+}
+/* horário exibido para um dia (feriado encurta tudo para 7h20-13h) */
+function shiftHoursText(sh, y, m, d) {
+  if (y !== undefined && holidayOf(y, m, d)) return fmtHour(HOLIDAY_START) + '–' + fmtHour(HOLIDAY_CLOSE);
+  return fmtHour(sh.start) + '–' + fmtHour(sh.end);
 }
 function monthSched() { return state.schedule[state.month] || {}; }
 function weeksOfMonth(y, m) {
@@ -200,7 +270,8 @@ function renderGrid() {
   let html = '<thead><tr><th class="l" style="position:sticky;left:0">Equipe</th>';
   for (let d = 1; d <= dim; d++) {
     const wd = weekday(y, m, d);
-    html += `<th class="${wd === 0 ? 'sunday' : ''}">${DLET[wd]}<span class="dnum">${d}</span></th>`;
+    const hol = holidayOf(y, m, d);
+    html += `<th class="${wd === 0 ? 'sunday' : ''}${hol ? ' holiday' : ''}"${hol ? ` title="${esc(hol)} • loja fecha às 13h"` : ''}>${DLET[wd]}<span class="dnum">${d}${hol ? ' ✦' : ''}</span></th>`;
   }
   html += '</tr></thead><tbody>';
 
@@ -212,15 +283,16 @@ function renderGrid() {
     const row = (sched[e.id]) || {};
     for (let d = 1; d <= dim; d++) {
       const wd = weekday(y, m, d);
+      const hol = holidayOf(y, m, d) ? ' holiday' : '';
       const sid = row[d];
       const sh = sid ? shiftById(sid) : null;
       const isToday = isThisMonth && d === today.getDate();
       if (sh) {
-        const bad = !sh.special && !permitted(e, sh);
-        html += `<td class="${wd === 0 ? 'sunday' : ''}" data-emp="${e.id}" data-day="${d}" title="${esc(sh.name)}">
+        const bad = !sh.special && !permittedOn(e, sh, y, m, d);
+        html += `<td class="${wd === 0 ? 'sunday' : ''}${hol}" data-emp="${e.id}" data-day="${d}" title="${esc(sh.name)}">
           <div class="cell" style="background:${sh.color};color:${sh.text};${isToday ? 'outline:3px solid #2B0A0C;outline-offset:-3px;' : ''}${bad ? 'box-shadow:inset 0 0 0 3px #fff, inset 0 0 0 5px #D00000;' : ''}">${esc(sh.short)}</div></td>`;
       } else {
-        html += `<td class="empty ${wd === 0 ? 'sunday' : ''}" data-emp="${e.id}" data-day="${d}">
+        html += `<td class="empty ${wd === 0 ? 'sunday' : ''}${hol}" data-emp="${e.id}" data-day="${d}">
           <div class="cell" style="${isToday ? 'outline:3px solid #2B0A0C;outline-offset:-3px;' : ''}">+</div></td>`;
       }
     }
@@ -249,9 +321,9 @@ function openSheet(empId, day) {
   $('#sheetTitle').textContent = `${e.name} • ${DNAME[weekday(y, m, day)]} ${day}/${String(m).padStart(2, '0')}`;
   let html = '';
   for (const s of allShiftTypes()) {
-    const off = !s.special && !permitted(e, s);
+    const off = !s.special && !permittedOn(e, s, y, m, day);
     const sub0 = s.special ? (s.id === 'folga' ? 'dia de descanso' : 'período de férias')
-                          : `${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s, e)}h`;
+                          : `${shiftHoursText(s, y, m, day).replace('–', ' às ')} • ${Math.round(hoursOf(s, e, y, m, day) * 10) / 10}h`;
     const sub = off ? sub0 + ' • fora da disponibilidade' : sub0;
     html += `<button class="opt" data-sid="${s.id}">
       <span class="dot" style="background:${s.color};color:${s.text}">${esc(s.short)}</span>
@@ -352,7 +424,7 @@ function renderSummary() {
       else if (sid === 'ferias') ferias++;
       else {
         const sh = shiftById(sid);
-        if (sh) { worked++; hours += hoursOf(sh, e); workDays.push(d); if (weekday(y, m, d) === 0) sunWork++; }
+        if (sh) { worked++; hours += hoursOf(sh, e, y, m, d); workDays.push(d); if (weekday(y, m, d) === 0) sunWork++; }
       }
     }
     // warnings: week without folga
@@ -364,7 +436,7 @@ function renderSummary() {
     });
     // warnings: fora da disponibilidade
     const outDays = [];
-    for (let d = 1; d <= dim; d++) { const sh = row[d] ? shiftById(row[d]) : null; if (sh && !sh.special && !permitted(e, sh)) outDays.push(d); }
+    for (let d = 1; d <= dim; d++) { const sh = row[d] ? shiftById(row[d]) : null; if (sh && !sh.special && !permittedOn(e, sh, y, m, d)) outDays.push(d); }
     if (outDays.length) warns.push(`${e.name} está em turno fora da disponibilidade (${availText(e)}) nos dias ${outDays.join(', ')}.`);
     // warnings: streak > 6
     let streak = 0, best = 0;
@@ -379,7 +451,7 @@ function renderSummary() {
       let h = 0;
       for (let d = wk.start; d <= wk.end; d++) {
         const sid = row[d];
-        if (sid && sid !== 'folga' && sid !== 'ferias') { const sh = shiftById(sid); if (sh) h += hoursOf(sh, e); }
+        if (sid && sid !== 'folga' && sid !== 'ferias') { const sh = shiftById(sid); if (sh) h += hoursOf(sh, e, y, m, d); }
       }
       if (h > 44) warns.push(`${e.name} passa de 44h na semana de ${wk.start} a ${wk.end} (${Math.round(h * 10) / 10}h).`);
     });
@@ -407,19 +479,22 @@ function renderSummary() {
     if (anySet && on === 0) warns.push(`Dia ${d}: ninguém trabalha, todo mundo de folga.`);
   }
 
-  // coverage by role
-  for (const role of COVER_ROLES) {
+  // cobertura mínima por turno/função
+  for (const r of state.coverage || []) {
+    const people = state.employees.filter(e => e.roles.includes(r.role));
+    if (!people.length) continue;
     const holes = [];
     for (let d = 1; d <= dim; d++) {
       const anySet = state.employees.some(e => (sched[e.id] || {})[d]);
       if (!anySet) continue;
-      const people = state.employees.filter(e => e.roles.includes(role));
-      if (!people.length) break;
-      const on = people.some(e => { const sid = (sched[e.id] || {})[d]; return sid && sid !== 'folga' && sid !== 'ferias'; });
-      if (!on) holes.push(d);
+      const hol = holidayOf(y, m, d);
+      if (hol && r.period === 'tarde') continue; // em feriado a loja fecha às 13h
+      const on = people.filter(e => coversOn(e, (sched[e.id] || {})[d], r.period, hol)).length;
+      if (on < r.min) holes.push(on === 0 ? d : `${d} (só ${on})`);
     }
-    if (holes.length) warns.push(`Sem ${role} nos dias ${holes.join(', ')}.`);
+    if (holes.length) warns.push(`${r.role} de ${PERIODS[r.period].toLowerCase()} abaixo do mínimo (${r.min}) nos dias ${holes.join(', ')}.`);
   }
+  renderCoverage();
 
   $('#summaryList').innerHTML = cards || '<div class="card"><div class="card-info"><div class="t1">Sem equipe ainda</div></div></div>';
   const wl = $('#warnList');
@@ -514,6 +589,29 @@ function runGen(again) {
     out[e.id] = map;
   });
 
+  // cobertura mínima: remaneja quem já trabalha no dia para cobrir função/turno em falta (não mexe em folgas)
+  for (let d = 1; d <= dim; d++) {
+    const hol = holidayOf(y, m, d);
+    for (const r of state.coverage || []) {
+      if (hol && r.period === 'tarde') continue;
+      const people = state.employees.filter(e => e.roles.includes(r.role));
+      if (!people.length) continue;
+      let missing = r.min - people.filter(e => coversOn(e, (out[e.id] || {})[d], r.period, hol)).length;
+      if (missing <= 0) continue;
+      for (const e of people) {
+        if (missing <= 0) break;
+        const row = out[e.id];
+        if (!row) continue;
+        const cur = row[d];
+        if (!cur || cur === 'folga' || cur === 'ferias') continue;
+        if (coversOn(e, cur, r.period, hol)) continue;
+        const cand = state.shifts.find(s => shiftIds.includes(s.id) && permitted(e, s) && (periodOf(s) === r.period || periodOf(s) === 'integral'))
+                  || state.shifts.find(s => permitted(e, s) && (periodOf(s) === r.period || periodOf(s) === 'integral'));
+        if (cand && cand.id !== cur) { row[d] = cand.id; missing--; }
+      }
+    }
+  }
+
   state.schedule[state.month] = out;
   pushHistory('Escala gerada', out);
   save();
@@ -584,10 +682,11 @@ function copySchedule() {
       if (!sid) continue;
       if (sid === 'folga' || sid === 'ferias') { off++; continue; }
       const sh = shiftById(sid);
-      if (sh) lines.push(`• ${e.name} — ${sh.name} (${fmtHour(sh.start)}–${fmtHour(sh.end)})`);
+      if (sh) lines.push(`• ${e.name} — ${sh.name} (${shiftHoursText(sh, y, m, d)})`);
     }
     if (!lines.length && !off) continue;
-    txt += `\n*${DNAME[weekday(y, m, d)].toUpperCase()} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}*\n`;
+    const hol = holidayOf(y, m, d);
+    txt += `\n*${DNAME[weekday(y, m, d)].toUpperCase()} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}${hol ? ' • FERIADO (loja fecha às 13h)' : ''}*\n`;
     txt += lines.join('\n') + (lines.length ? '\n' : '');
     if (off) txt += `(${off} de folga)\n`;
   }
@@ -607,8 +706,11 @@ function printSchedule() {
   const dim = daysInMonth(y, m);
   const sched = monthSched();
   let html = `<h1>Escala • Mercadinho Olindense</h1><div class="psub">${MESES[m - 1]} de ${y} — gerada em ${new Date().toLocaleDateString('pt-BR')}</div>`;
+  const hols = [];
+  for (let d = 1; d <= dim; d++) { const h = holidayOf(y, m, d); if (h) hols.push(`${d}: ${h} (fecha às 13h)`); }
+  if (hols.length) html += `<div class="psub">Feriados — ${esc(hols.join(' • '))}</div>`;
   html += '<table><thead><tr><th class="l">Equipe</th>';
-  for (let d = 1; d <= dim; d++) html += `<th>${DLET[weekday(y, m, d)]}<br>${d}</th>`;
+  for (let d = 1; d <= dim; d++) html += `<th>${DLET[weekday(y, m, d)]}<br>${d}${holidayOf(y, m, d) ? ' ✦' : ''}</th>`;
   html += '</tr></thead><tbody>';
   for (const e of state.employees) {
     html += `<tr><td class="l">${esc(e.name)}<br><small>${esc(rolesText(e))}</small></td>`;
@@ -624,6 +726,267 @@ function printSchedule() {
   html += '</div>';
   $('#printArea').innerHTML = html;
   window.print();
+}
+
+/* ---------- clipboard helper ---------- */
+function writeClipboard(txt, doneMsg) {
+  const done = () => toast(doneMsg);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+
+/* ---------- escala individual ---------- */
+function personText(e) {
+  const { y, m } = monthParts();
+  const dim = daysInMonth(y, m);
+  const row = (monthSched()[e.id]) || {};
+  let txt = `*ESCALA — ${e.name.toUpperCase()}*\n${MESES[m - 1]} de ${y} • Mercadinho Olindense\n`;
+  const offs = [];
+  let hours = 0;
+  for (let d = 1; d <= dim; d++) {
+    const sid = row[d];
+    if (!sid) continue;
+    const dw = DNAME[weekday(y, m, d)].slice(0, 3);
+    const dd = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+    if (sid === 'folga') { offs.push(d); continue; }
+    if (sid === 'ferias') { txt += `\n${dw} ${dd} — Férias`; continue; }
+    const sh = shiftById(sid);
+    if (!sh) continue;
+    const hol = holidayOf(y, m, d);
+    hours += hoursOf(sh, e, y, m, d);
+    txt += `\n${dw} ${dd} — ${sh.name} (${shiftHoursText(sh, y, m, d)})${hol ? ' • feriado, fecha às 13h' : ''}`;
+  }
+  if (offs.length) txt += `\n\n*Folgas:* ${offs.join(', ')}`;
+  txt += `\n*Total:* ${Math.round(hours * 10) / 10}h no mês`;
+  return txt;
+}
+function openPerson() {
+  if (!state.employees.length) { toast('Sem equipe ainda.'); return; }
+  $('#personList').innerHTML = state.employees.map(e => `<button class="opt" data-pcopy="${e.id}">
+    <span class="dot" style="background:#7A0A10;color:#fff">${esc((e.name[0] || '?').toUpperCase())}</span>
+    <span>${esc(e.name)}<small>${esc(rolesText(e))}</small></span></button>`).join('');
+  $('#personBackdrop').hidden = false;
+}
+
+/* ---------- feriados ---------- */
+function openHolidays() {
+  renderHolidays();
+  $('#holidayBackdrop').hidden = false;
+}
+function renderHolidays() {
+  const { y, m } = monthParts();
+  const dim = daysInMonth(y, m);
+  const items = [];
+  for (let d = 1; d <= dim; d++) {
+    const h = holidayOf(y, m, d);
+    if (h) items.push({ d, name: h });
+  }
+  $('#holList').innerHTML = items.length ? items.map(x => `<div class="hist-item" style="border:1px solid #e3d6bb;border-radius:12px;padding:10px 12px;margin-bottom:8px">
+    <strong>${x.d} de ${MESES[m - 1]}</strong> — ${esc(x.name)}<br><small>loja abre 7h20 e fecha às 13h</small>
+    <div style="margin-top:6px"><button class="btn btn-ghost" data-holdel="${x.d}">Não é feriado pra loja</button></div></div>`).join('')
+    : '<p class="gen-label">Nenhum feriado neste mês.</p>';
+}
+function holidayClick(ev) {
+  const del = ev.target.closest('[data-holdel]');
+  if (del) {
+    const { y, m } = monthParts();
+    state.holidays = state.holidays || {};
+    state.holidays[dayKey(y, m, Number(del.dataset.holdel))] = '';
+    save(); renderHolidays(); renderMonth();
+    return;
+  }
+}
+function addHoliday() {
+  const { y, m } = monthParts();
+  const dim = daysInMonth(y, m);
+  const d = Number($('#holDay').value);
+  const name = $('#holName').value.trim() || 'Feriado';
+  if (!d || d < 1 || d > dim) { toast('Dia inválido para este mês.'); return; }
+  state.holidays = state.holidays || {};
+  state.holidays[dayKey(y, m, d)] = name;
+  $('#holDay').value = ''; $('#holName').value = '';
+  save(); renderHolidays(); renderMonth();
+  toast('Feriado marcado: ' + d + ' de ' + MESES[m - 1] + '.');
+}
+
+/* ---------- backup ---------- */
+function exportBackup() {
+  const data = JSON.stringify({ app: 'escala-olindense', rev: state.rev || 7, exportedAt: new Date().toISOString(), state }, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'escala-olindense-backup-' + state.month + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Backup baixado. Guarde este arquivo.');
+}
+function importBackupFile(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const payload = JSON.parse(rd.result);
+      const st = payload && payload.state;
+      if (!st || !Array.isArray(st.employees) || !Array.isArray(st.shifts)) throw new Error('bad');
+      if (!confirm('Importar o backup? Isso substitui tudo o que está neste aparelho.')) return;
+      localStorage.setItem(LS_KEY, JSON.stringify(st));
+      location.reload();
+    } catch (err) { toast('Arquivo inválido, não é um backup da escala.'); }
+  };
+  rd.readAsText(file);
+}
+
+/* ---------- cobertura mínima ---------- */
+function renderCoverage() {
+  const rules = state.coverage || [];
+  $('#coverList').innerHTML = rules.length ? rules.map(r => `<div class="cover-row">
+    <span><strong>${esc(r.role)}</strong> • ${PERIODS[r.period].toLowerCase()} • mínimo <strong>${r.min}</strong></span>
+    <button class="mini-btn danger" data-covdel="${r.id}">✕</button></div>`).join('')
+    : '<p class="gen-label">Sem regra de cobertura. Adicione abaixo.</p>';
+  const custom = [...new Set(state.employees.flatMap(e => e.roles))].filter(r => !ROLES.includes(r));
+  $('#coverRole').innerHTML = [...ROLES, ...custom].map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+}
+function addCoverRule() {
+  const role = $('#coverRole').value;
+  const period = $('#coverPeriod').value;
+  const min = Math.max(1, Math.round(Number($('#coverMin').value) || 1));
+  if (!role) return;
+  state.coverage = state.coverage || [];
+  const existing = state.coverage.find(r => r.role === role && r.period === period);
+  if (existing) existing.min = min; else state.coverage.push({ id: uid(), role, period, min });
+  save(); renderCoverage(); renderSummary();
+  toast('Cobertura salva: ' + role + ' de ' + PERIODS[period].toLowerCase() + ', mínimo ' + min + '.');
+}
+
+/* ---------- compartilhar (link com a escala dentro) ---------- */
+function b64urlEncode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64urlDecode(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(s);
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+function buildSharePayload() {
+  const { y, m } = monthParts();
+  const dim = daysInMonth(y, m);
+  const sched = monthSched();
+  const sh = state.shifts.map(s => [s.name, s.short, s.start, s.end, s.pause || 0, s.color, s.text, periodOf(s)]);
+  const holMap = {};
+  for (let d = 1; d <= dim; d++) { const h = holidayOf(y, m, d); if (h) holMap[d] = h; }
+  const tm = state.employees.map(e => {
+    const row = sched[e.id] || {};
+    let codes = '';
+    for (let d = 1; d <= dim; d++) {
+      const sid = row[d];
+      if (!sid) codes += '.';
+      else if (sid === 'folga') codes += 'F';
+      else if (sid === 'ferias') codes += 'E';
+      else { const i = state.shifts.findIndex(s => s.id === sid); codes += i < 0 ? '.' : i.toString(36); }
+    }
+    return { n: e.name, r: rolesText(e), d: codes };
+  });
+  return { v: 1, m: state.month, ts: Date.now(), sh, h: holMap, tm };
+}
+function shareLink(pIdx) {
+  const base = location.origin + location.pathname;
+  let h = '#e=' + b64urlEncode(JSON.stringify(buildSharePayload()));
+  if (pIdx != null) h += '&p=' + pIdx;
+  return base + h;
+}
+function openShare() {
+  if (!Object.keys(monthSched()).length) { toast('Gere a escala primeiro.'); return; }
+  $('#shareAll').dataset.link = shareLink(null);
+  $('#shareList').innerHTML = state.employees.map((e, i) => `<div class="cover-row">
+    <span><strong>${esc(e.name)}</strong></span>
+    <button class="mini-btn" data-shcopy="${i}">Copiar link</button></div>`).join('');
+  $('#shareBackdrop').hidden = false;
+}
+function parseShareHash() {
+  const h = location.hash || '';
+  const mt = h.match(/#e=([A-Za-z0-9\-_]+)(?:&p=(\d+))?/);
+  if (!mt) return null;
+  try { return { data: JSON.parse(b64urlDecode(mt[1])), p: mt[2] != null ? Number(mt[2]) : null }; }
+  catch (e) { return null; }
+}
+function renderSharedView(data, pIdx) {
+  document.title = 'Escala • Mercadinho Olindense';
+  $('#main').style.display = 'none';
+  const nav = $('.bottom-nav'); if (nav) nav.style.display = 'none';
+  const mq = $('.marquee'); if (mq) mq.style.display = 'none';
+  const [y, m] = data.m.split('-').map(Number);
+  const dim = daysInMonth(y, m);
+  const shifts = data.sh.map(a => ({ name: a[0], short: a[1], start: a[2], end: a[3], pause: a[4], color: a[5], text: a[6], period: a[7] }));
+  const hol = d => (data.h || {})[d] || null;
+  const hText = (sh, d) => hol(d) ? '7h20–13h' : fmtHour(sh.start) + '–' + fmtHour(sh.end);
+  const hHours = (sh, d) => {
+    if (hol(d)) return 5 + 40 / 60;
+    const [h1, m1] = sh.start.split(':').map(Number);
+    const [h2, m2] = sh.end.split(':').map(Number);
+    let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
+    if (mins <= 0) mins += 24 * 60;
+    return Math.max(0, mins - (sh.pause || 0)) / 60;
+  };
+  const cellOf = (t, d) => {
+    const c = (t.d || '')[d - 1] || '.';
+    if (c === '.') return null;
+    if (c === 'F') return { special: true, name: 'Folga', short: '—', color: '#EFE3CB', text: '#8a7a5a' };
+    if (c === 'E') return { special: true, name: 'Férias', short: 'FE', color: '#5C060B', text: '#FFC55B' };
+    return shifts[parseInt(c, 36)] || null;
+  };
+  let html = `<div class="month-title" style="text-align:center;margin:18px 0 6px"><h1>${esc(MESES[m - 1])} de ${y}</h1>
+    <div class="psub" style="color:#8a7a5a;font-size:13px">escala compartilhada • ${data.tm.length} pessoas • só leitura</div></div>`;
+  html += '<div class="grid-wrap"><table class="escala"><thead><tr><th class="l" style="position:sticky;left:0">Equipe</th>';
+  for (let d = 1; d <= dim; d++) {
+    const wd = weekday(y, m, d);
+    html += `<th class="${wd === 0 ? 'sunday' : ''}${hol(d) ? ' holiday' : ''}"${hol(d) ? ` title="${esc(hol(d))} • loja fecha às 13h"` : ''}>${DLET[wd]}<span class="dnum">${d}${hol(d) ? ' ✦' : ''}</span></th>`;
+  }
+  html += '</tr></thead><tbody>';
+  data.tm.forEach((t, i) => {
+    html += `<tr data-sperson="${i}" style="cursor:pointer"><th><span class="ename">${esc(t.n)}</span><span class="erole">${esc(t.r)}</span></th>`;
+    for (let d = 1; d <= dim; d++) {
+      const sh = cellOf(t, d);
+      const wd = weekday(y, m, d);
+      if (sh) html += `<td class="${wd === 0 ? 'sunday' : ''}"><div class="cell" style="background:${sh.color};color:${sh.text}">${esc(sh.short)}</div></td>`;
+      else html += `<td class="empty ${wd === 0 ? 'sunday' : ''}"><div class="cell"></div></td>`;
+    }
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  html += '<p class="hint">Toque no nome de alguém para ver só a escala dela.</p><div id="sharedDetail"></div>';
+  const el = $('#sharedView');
+  el.innerHTML = html;
+  el.hidden = false;
+  function detail(i) {
+    const t = data.tm[i];
+    if (!t) return;
+    let dt = `<div class="card" style="margin-top:14px"><div class="card-info"><div class="t1">${esc(t.n)}</div><div class="t2">${esc(t.r)}</div><div class="t2" id="sdLines">`;
+    const offs = [];
+    let hours = 0, lines = '';
+    for (let d = 1; d <= dim; d++) {
+      const sh = cellOf(t, d);
+      if (!sh) continue;
+      const dw = DNAME[weekday(y, m, d)].slice(0, 3);
+      const dd = String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0');
+      if (sh.special) { if (sh.name === 'Folga') offs.push(d); else lines += `${dw} ${dd} — Férias<br>`; continue; }
+      hours += hHours(sh, d);
+      lines += `${dw} ${dd} — ${esc(sh.name)} (${hText(sh, d)})${hol(d) ? ' • feriado' : ''}<br>`;
+    }
+    dt += lines;
+    if (offs.length) dt += `<strong>Folgas:</strong> ${offs.join(', ')}<br>`;
+    dt += `<strong>Total:</strong> ${Math.round(hours * 10) / 10}h no mês</div></div></div>`;
+    $('#sharedDetail').innerHTML = dt;
+    $$('#sharedView [data-sperson]').forEach(tr => tr.style.background = Number(tr.dataset.sperson) === i ? '#fff3d9' : '');
+  }
+  el.addEventListener('click', ev => {
+    const tr = ev.target.closest('[data-sperson]');
+    if (tr) detail(Number(tr.dataset.sperson));
+  });
+  if (pIdx != null && data.tm[pIdx]) { detail(pIdx); setTimeout(() => $('#sharedDetail').scrollIntoView(), 300); }
 }
 
 /* ---------- nav ---------- */
@@ -671,6 +1034,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // loader
   setTimeout(() => $('#loader').classList.add('done'), 1100);
   setTimeout(() => $('#loader').remove(), 2000);
+
+  // link compartilhado (#e=...): modo só leitura, sem edição
+  const shared = parseShareHash();
+  if (shared) {
+    renderSharedView(shared.data, shared.p);
+    return;
+  }
 
   renderMonth();
   renderRoles();
@@ -833,6 +1203,56 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#histBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
   $('#genCancel').addEventListener('click', () => { $('#genBackdrop').hidden = true; });
   $('#genBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
+
+  // escala individual
+  $('#personBtn').addEventListener('click', openPerson);
+  $('#personList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-pcopy]');
+    if (!b) return;
+    const e = state.employees.find(x => x.id === b.dataset.pcopy);
+    if (!e) return;
+    writeClipboard(personText(e), 'Escala de ' + e.name + ' copiada. Cole no privado dela.');
+    $('#personBackdrop').hidden = true;
+  });
+  $('#personClose').addEventListener('click', () => { $('#personBackdrop').hidden = true; });
+  $('#personBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
+
+  // feriados
+  $('#holidayBtn').addEventListener('click', openHolidays);
+  $('#holList').addEventListener('click', holidayClick);
+  $('#holAdd').addEventListener('click', addHoliday);
+  $('#holidayClose').addEventListener('click', () => { $('#holidayBackdrop').hidden = true; });
+  $('#holidayBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
+
+  // backup
+  $('#backupBtn').addEventListener('click', exportBackup);
+  $('#restoreBtn').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', ev => {
+    if (ev.target.files && ev.target.files[0]) importBackupFile(ev.target.files[0]);
+    ev.target.value = '';
+  });
+
+  // cobertura mínima
+  $('#coverAdd').addEventListener('click', addCoverRule);
+  $('#coverList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-covdel]');
+    if (!b) return;
+    state.coverage = (state.coverage || []).filter(r => r.id !== b.dataset.covdel);
+    save(); renderCoverage(); renderSummary();
+  });
+
+  // compartilhar
+  $('#shareBtn').addEventListener('click', openShare);
+  $('#shareAll').addEventListener('click', ev => { writeClipboard(ev.currentTarget.dataset.link, 'Link da escala copiado. Cole no grupo da equipe.'); });
+  $('#shareList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-shcopy]');
+    if (!b) return;
+    const i = Number(b.dataset.shcopy);
+    const e = state.employees[i];
+    writeClipboard(shareLink(i), 'Link da escala de ' + (e ? e.name : '') + ' copiado.');
+  });
+  $('#shareClose').addEventListener('click', () => { $('#shareBackdrop').hidden = true; });
+  $('#shareBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
 
   // copy / print
   $('#copyBtn').addEventListener('click', copySchedule);
