@@ -58,14 +58,42 @@ function holidayShort(y, m, d) { const h = holidayInfo(y, m, d); return !!(h && 
 function defaultCoverage() {
   return [
     { id: uid(), role: 'Caixa', period: 'manha', min: 2 },
-    { id: uid(), role: 'Caixa', period: 'tarde', min: 2 },
+    { id: uid(), role: 'Caixa', period: 'tarde', min: 3 },
     { id: uid(), role: 'Gerente', period: 'manha', min: 1 },
     { id: uid(), role: 'Gerente', period: 'tarde', min: 1 },
     { id: uid(), role: 'Açougue', period: 'manha', min: 1 },
     { id: uid(), role: 'Açougue', period: 'tarde', min: 1 },
     { id: uid(), role: 'Embalagem', period: 'manha', min: 1 },
+    { id: uid(), role: 'Embalagem', also: 'Caixa', period: 'manha', min: 1 },
     { id: uid(), role: 'Embalagem', period: 'tarde', min: 1 },
   ];
+}
+
+/* regras de domingo: cada pessoa conta em uma vaga só; total = mínimo de pessoas trabalhando */
+const SUNDAY_DEFAULT = { total: 10, roles: [
+  { role: 'Caixa', min: 3 }, { role: 'Embalagem', min: 2 }, { role: 'Salão', min: 2 },
+  { role: 'Açougue', min: 2 }, { role: 'Frios e verduras', min: 1 } ] };
+const SUN_LABEL = { 'Caixa': 'caixa', 'Embalagem': 'embalagem', 'Salão': 'salão', 'Açougue': 'açougueiro', 'Frios e verduras': 'balcão de frios' };
+function sunRules() { return state.sunday || SUNDAY_DEFAULT; }
+function isWork(sid) { return !!sid && sid !== 'folga' && sid !== 'ferias'; }
+function ruleFolks(r) { return state.employees.filter(e => e.roles.includes(r.role) && (!r.also || e.roles.includes(r.also))); }
+function ruleLabel(r) { return r.also ? `${r.role} que também abre o ${r.also.toLowerCase()} 2` : r.role; }
+function sundayMatch(emps) {
+  const slots = [];
+  sunRules().roles.forEach(sr => { for (let i = 0; i < sr.min; i++) slots.push(sr.role); });
+  const ms = new Array(slots.length).fill(-1);
+  function tryE(ei, seen) {
+    for (let k = 0; k < slots.length; k++) {
+      if (seen[k] || !emps[ei].roles.includes(slots[k])) continue;
+      seen[k] = true;
+      if (ms[k] < 0 || tryE(ms[k], seen)) { ms[k] = ei; return true; }
+    }
+    return false;
+  }
+  emps.forEach((_, i) => tryE(i, new Array(slots.length).fill(false)));
+  const short = {};
+  slots.forEach((r, k) => { if (ms[k] < 0) short[r] = (short[r] || 0) + 1; });
+  return { short, filled: ms.filter(x => x >= 0).length, slots: slots.length };
 }
 
 /* ---------- equipe real (periods: vazio = qualquer turno) ---------- */
@@ -105,6 +133,7 @@ function seedState() {
     ],
     schedule: {},
     coverage: defaultCoverage(),
+    sunday: JSON.parse(JSON.stringify(SUNDAY_DEFAULT)),
     holidays: {},
     month: monthKey(now.getFullYear(), now.getMonth() + 1),
   };
@@ -188,6 +217,17 @@ if (state.rev < 10) {
   state.rev = 10; save();
 }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
+/* migração rev 11: regras reais de cobertura (caixa 2 de manhã + embalagem que abre o caixa 2, 3 caixas no pico, domingo) */
+if (state.rev < 11) {
+  state.coverage = Array.isArray(state.coverage) ? state.coverage : defaultCoverage();
+  const cm = state.coverage.find(r => r.role === 'Caixa' && r.period === 'manha' && !r.also);
+  if (cm) cm.min = Math.max(cm.min, 2); else state.coverage.push({ id: uid(), role: 'Caixa', period: 'manha', min: 2 });
+  const ct = state.coverage.find(r => r.role === 'Caixa' && r.period === 'tarde' && !r.also);
+  if (ct) ct.min = Math.max(ct.min, 3); else state.coverage.push({ id: uid(), role: 'Caixa', period: 'tarde', min: 3 });
+  if (!state.coverage.some(r => r.also === 'Caixa')) state.coverage.push({ id: uid(), role: 'Embalagem', also: 'Caixa', period: 'manha', min: 1 });
+  state.sunday = JSON.parse(JSON.stringify(SUNDAY_DEFAULT));
+  state.rev = 11; save();
+}
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
   if (!t) return res;
@@ -513,7 +553,7 @@ function renderSummary() {
 
   // cobertura mínima por turno/função
   for (const r of state.coverage || []) {
-    const people = state.employees.filter(e => e.roles.includes(r.role));
+    const people = ruleFolks(r);
     if (!people.length) continue;
     const holes = [];
     for (let d = 1; d <= dim; d++) {
@@ -524,8 +564,20 @@ function renderSummary() {
       const on = people.filter(e => coversOn(e, (sched[e.id] || {})[d], r.period, hol)).length;
       if (on < r.min) holes.push(on === 0 ? d : `${d} (só ${on})`);
     }
-    if (holes.length) warns.push(`${r.role} de ${PERIODS[r.period].toLowerCase()} abaixo do mínimo (${r.min}) nos dias ${holes.join(', ')}.`);
+    if (holes.length) warns.push(`${ruleLabel(r)} de ${PERIODS[r.period].toLowerCase()}${r.role === 'Caixa' && r.period === 'tarde' ? ' (pico 17h–18h)' : ''} abaixo do mínimo (${r.min}) nos dias ${holes.join(', ')}.`);
   }
+  // domingo: caixas, embalagem, salão, açougue, frios e total de pessoas
+  const sr = sunRules();
+  const sunHoles = [];
+  for (const d of sundays) {
+    if (!state.employees.some(e => (sched[e.id] || {})[d])) continue;
+    const working = state.employees.filter(e => isWork((sched[e.id] || {})[d]));
+    const mt = sundayMatch(working);
+    const parts = Object.keys(mt.short).map(k => `${mt.short[k]} ${SUN_LABEL[k] || k}`);
+    if (working.length < sr.total) parts.push(`só ${working.length} pessoas no total (precisa de ${sr.total})`);
+    if (parts.length) sunHoles.push(`Domingo, dia ${d}: faltam ${parts.join(', ')}.`);
+  }
+  sunHoles.forEach(w => warns.push(w));
   renderCoverage();
 
   $('#summaryList').innerHTML = cards || '<div class="card"><div class="card-info"><div class="t1">Sem equipe ainda</div></div></div>';
@@ -621,12 +673,51 @@ function runGen(again) {
     out[e.id] = map;
   });
 
+  // folga -> trabalho, só se a pessoa ainda fica com pelo menos 1 folga na semana e sem passar de 6 dias seguidos
+  function tryConvert(e, d, per) {
+    const row = out[e.id];
+    if (!row || row[d] !== 'folga') return false;
+    if ((e.fixedOff || []).includes(weekday(y, m, d))) return false;
+    if (e.travel && travelPlan(e, y, m).off.includes(d)) return false;
+    const wk = weeks.find(w => d >= w.start && d <= w.end);
+    let nf = 0;
+    for (let k = wk.start; k <= wk.end; k++) if (row[k] === 'folga' || row[k] === 'ferias') nf++;
+    if (nf < 2) return false;
+    const cands = state.shifts.filter(s => permitted(e, s) && (per === 'any' || periodOf(s) === per || periodOf(s) === 'integral'));
+    if (!cands.length) return false;
+    const sh = cands.find(s => per !== 'any' && periodOf(s) === per) || cands.find(s => okShift(e, s)) || cands[0];
+    row[d] = sh.id;
+    let st = 0, best = 0;
+    for (let k = 1; k <= dim; k++) { if (isWork(row[k])) { st++; best = Math.max(best, st); } else st = 0; }
+    if (best > 6) { row[d] = 'folga'; return false; }
+    return true;
+  }
+  // domingo: garante as vagas (caixa, embalagem, salão, açougue, frios) e o total de pessoas
+  for (let d = 1; d <= dim; d++) {
+    if (weekday(y, m, d) !== 0) continue;
+    for (let it = 0; it < 25; it++) {
+      const working = state.employees.filter(e => isWork((out[e.id] || {})[d]));
+      const mt = sundayMatch(working);
+      const hasShort = Object.keys(mt.short).length > 0;
+      if (!hasShort && working.length >= sunRules().total) break;
+      const sunWorked = e => { let c = 0; for (let k = 1; k <= dim; k++) if (weekday(y, m, k) === 0 && isWork((out[e.id] || {})[k])) c++; return c; };
+      const cands = state.employees.filter(e => (out[e.id] || {})[d] === 'folga')
+        .sort((a, b) => sunWorked(a) - sunWorked(b) || poolOff[a.id] - poolOff[b.id]);
+      let done = false;
+      for (const e of cands) {
+        if (hasShort && sundayMatch([...working, e]).filled <= mt.filled) continue;
+        if (tryConvert(e, d, 'any')) { done = true; break; }
+      }
+      if (!done) break;
+    }
+  }
+
   // cobertura mínima: remaneja quem já trabalha no dia para cobrir função/turno em falta (não mexe em folgas)
   for (let d = 1; d <= dim; d++) {
     const hol = holidayShort(y, m, d);
     for (const r of state.coverage || []) {
       if (hol && r.period === 'tarde') continue;
-      const people = state.employees.filter(e => e.roles.includes(r.role));
+      const people = ruleFolks(r);
       if (!people.length) continue;
       let missing = r.min - people.filter(e => coversOn(e, (out[e.id] || {})[d], r.period, hol)).length;
       if (missing <= 0) continue;
@@ -640,6 +731,11 @@ function runGen(again) {
         const cand = state.shifts.find(s => shiftIds.includes(s.id) && permitted(e, s) && (periodOf(s) === r.period || periodOf(s) === 'integral'))
                   || state.shifts.find(s => permitted(e, s) && (periodOf(s) === r.period || periodOf(s) === 'integral'));
         if (cand && cand.id !== cur) { row[d] = cand.id; missing--; }
+      }
+      // ainda falta: chama alguém da folga (se sobrar folga na semana dele)
+      for (const e of people) {
+        if (missing <= 0) break;
+        if (tryConvert(e, d, r.period)) missing--;
       }
     }
   }
@@ -887,9 +983,15 @@ function importBackupFile(file) {
 function renderCoverage() {
   const rules = state.coverage || [];
   $('#coverList').innerHTML = rules.length ? rules.map(r => `<div class="cover-row">
-    <span><strong>${esc(r.role)}</strong> • ${PERIODS[r.period].toLowerCase()} • mínimo <strong>${r.min}</strong></span>
+    <span><strong>${esc(ruleLabel(r))}</strong> • ${PERIODS[r.period].toLowerCase()}${r.role === 'Caixa' && r.period === 'tarde' ? ' (pico 17h–18h)' : ''} • mínimo <strong>${r.min}</strong></span>
     <button class="mini-btn danger" data-covdel="${r.id}">✕</button></div>`).join('')
     : '<p class="gen-label">Sem regra de cobertura. Adicione abaixo.</p>';
+  const sr = sunRules();
+  $('#coverList').innerHTML += `<div class="gen-label" style="margin:12px 0 6px"><strong>Domingo</strong> (cada pessoa conta numa vaga só)</div>` +
+    sr.roles.map(x => `<div class="cover-row"><span><strong>${esc(SUN_LABEL[x.role] || x.role)}</strong> • mínimo</span>
+    <input type="number" min="0" max="20" inputmode="numeric" value="${x.min}" data-sunrole="${esc(x.role)}" style="width:64px;margin:0" aria-label="Domingo ${esc(x.role)}"></div>`).join('') +
+    `<div class="cover-row"><span><strong>pessoas no total</strong> • mínimo</span>
+    <input type="number" min="0" max="40" inputmode="numeric" value="${sr.total}" data-suntotal="1" style="width:64px;margin:0" aria-label="Domingo total de pessoas"></div>`;
   const custom = [...new Set(state.employees.flatMap(e => e.roles))].filter(r => !ROLES.includes(r));
   $('#coverRole').innerHTML = [...ROLES, ...custom].map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
 }
@@ -899,7 +1001,7 @@ function addCoverRule() {
   const min = Math.max(1, Math.round(Number($('#coverMin').value) || 1));
   if (!role) return;
   state.coverage = state.coverage || [];
-  const existing = state.coverage.find(r => r.role === role && r.period === period);
+  const existing = state.coverage.find(r => r.role === role && r.period === period && !r.also);
   if (existing) existing.min = min; else state.coverage.push({ id: uid(), role, period, min });
   save(); renderCoverage(); renderSummary();
   toast('Cobertura salva: ' + role + ' de ' + PERIODS[period].toLowerCase() + ', mínimo ' + min + '.');
@@ -1329,6 +1431,15 @@ function initApp() {
 
   // cobertura mínima
   $('#coverAdd').addEventListener('click', addCoverRule);
+  $('#coverList').addEventListener('change', ev => {
+    const i = ev.target.closest('[data-sunrole],[data-suntotal]');
+    if (!i) return;
+    state.sunday = state.sunday || JSON.parse(JSON.stringify(SUNDAY_DEFAULT));
+    const v = Math.max(0, Math.round(Number(i.value) || 0));
+    if (i.dataset.suntotal) state.sunday.total = v;
+    else { const x = state.sunday.roles.find(r => r.role === i.dataset.sunrole); if (x) x.min = v; }
+    save(); renderSummary(); toast('Regra de domingo salva.');
+  });
   $('#coverList').addEventListener('click', ev => {
     const b = ev.target.closest('[data-covdel]');
     if (!b) return;
@@ -1356,4 +1467,4 @@ function initApp() {
   // ios modal
   $('#iosOk').addEventListener('click', () => { $('#iosBackdrop').hidden = true; });
   $('#iosBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
-}
+                                                 }
