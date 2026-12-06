@@ -23,7 +23,7 @@ const TEAM = [
   ['Ana Laurindo',  ['Seção', 'Embalagem'], ['integral'], [], 'Vem de manhã, almoço longo (3h) e sai no fechamento', null, 180],
   ['Ana Etelvino',  ['Caixa', 'Gerente', 'Embalagem'], []],
   ['Paula',         ['Gerente', 'Embalagem'], ['integral'], [], 'Vem de manhã e sai no fechamento da loja. Almoço de 2h40', null, 160],
-  ['Gabi',          ['Gerente', 'Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã, vai embora às 13h'],
+  ['Gabi',          ['Gerente', 'Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã, vai embora às 13h. Folga fixa sábado e domingo', null, null, [6, 0]],
   ['Maria da Luz',  ['Caixa'], ['integral'], [], 'Chega na abertura e sai no fechamento'],
   ['Luciano',       ['Caixa', 'Embalagem'], ['tarde'], ['manha'], 'Chega à tarde; às vezes de manhã, substituindo a Maria da Luz'],
   ['Jéssica',       ['Caixa', 'Embalagem'], ['tarde'], [], 'Só chega à tarde'],
@@ -47,7 +47,7 @@ const TEAM = [
 function seedState() {
   const now = new Date();
   return {
-    employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '', travel: t[5] || null, pause: t[6] != null ? t[6] : null })),
+    employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '', travel: t[5] || null, pause: t[6] != null ? t[6] : null, fixedOff: t[7] || [] })),
     shifts: [
       { id: uid(), name: 'Manhã',    short: 'M', start: '07:20', end: '13:00', pause: 0,   period: 'manha',    color: '#FFC55B', text: '#5C060B' },
       { id: uid(), name: 'Tarde',    short: 'T', start: '13:00', end: '20:00', pause: 0,   period: 'tarde',    color: '#E4572E', text: '#FFFFFF' },
@@ -66,7 +66,7 @@ function load() {
 function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 
 let state = load() || seedState();
-state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; if (e.pause === undefined) e.pause = null; });
+state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; if (e.pause === undefined) e.pause = null; if (!e.fixedOff) e.fixedOff = []; });
 
 /* migração: Maurício (abre e fecha; viaja no 1º e 3º domingo) */
 if ((state.rev || 0) < 2) {
@@ -95,6 +95,12 @@ if (state.rev < 4) {
   set('Paula', { pause: 160 });
   set('Ana Laurindo', { pause: 180, periods: ['integral'], note: 'Vem de manhã, almoço longo (3h) e sai no fechamento' });
   state.rev = 4; save();
+}
+/* migração: Gabi folga fixa sábado e domingo */
+if (state.rev < 5) {
+  const g = state.employees.find(x => x.name === 'Gabi');
+  if (g) { g.fixedOff = [6, 0]; if (!/Folga fixa/.test(g.note || '')) g.note = (g.note ? g.note + '. ' : '') + 'Folga fixa sábado e domingo'; }
+  state.rev = 5; save();
 }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
@@ -465,12 +471,13 @@ function runGen() {
       for (let d = wk.start; d <= wk.end; d++) days.push(d);
       let off1 = (gi + wi + (i % 2)) % 7;
       if (sundayRot && (wi + gi) % Math.max(2, Math.ceil(n / 4)) === 0) off1 = 0;
-      const offs = [off1];
-      if (need === 2) offs.push((off1 + 3) % 7);
+      const fo = e.fixedOff || [];
+      const offs = fo.length >= need ? [] : [off1];
+      if (!fo.length && need === 2) offs.push((off1 + 3) % 7);
       days.forEach(d => {
         if (!overwrite && map[d]) return;
         const wd = weekday(y, m, d);
-        if (offs.includes(wd) && offs.length <= days.length) map[d] = 'folga';
+        if (fo.includes(wd) || (offs.includes(wd) && offs.length <= days.length)) map[d] = 'folga';
         else map[d] = pool[(gi + wi) % pool.length].id;
       });
     });
