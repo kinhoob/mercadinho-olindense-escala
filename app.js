@@ -62,7 +62,7 @@ function defaultCoverage() {
 /* ---------- equipe real (periods: vazio = qualquer turno) ---------- */
 const TEAM = [
   ['Ana Laurindo',  ['Seção', 'Embalagem'], ['integral'], [], 'Vem de manhã, almoço longo (3h) e sai no fechamento', null, 180],
-  ['Ana Etelvino',  ['Caixa', 'Gerente', 'Embalagem'], []],
+  ['Ana Etelvino',  ['Caixa', 'Gerente', 'Embalagem'], ['tarde'], [], 'Só vai à tarde'],
   ['Paula',         ['Gerente', 'Embalagem'], ['integral'], [], 'Vem de manhã e sai no fechamento da loja. Almoço de 2h40', null, 160],
   ['Gabi',          ['Gerente', 'Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã, vai embora às 13h. Folga fixa sábado e domingo', null, null, [6, 0]],
   ['Maria da Luz',  ['Caixa'], ['integral'], [], 'Chega na abertura e sai no fechamento'],
@@ -154,6 +154,18 @@ if (state.rev < 7) {
   if (!Array.isArray(state.coverage) || !state.coverage.length) state.coverage = defaultCoverage();
   if (!state.holidays) state.holidays = {};
   state.rev = 7; save();
+}
+/* migração: Ana Etelvino só vai à tarde (Ana Laurindo segue dia todo, rev 4) */
+if (state.rev < 8) {
+  const et = state.employees.find(x => x.name === 'Ana Etelvino');
+  if (et) {
+    et.periods = ['tarde'];
+    et.extra = [];
+    if (!/tarde/i.test(et.note || '')) et.note = (et.note ? et.note + '. ' : '') + 'Só vai à tarde';
+  }
+  const al = state.employees.find(x => x.name === 'Ana Laurindo');
+  if (al && !(al.periods || []).includes('integral')) al.periods = ['integral'];
+  state.rev = 8; save();
 }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
@@ -1029,6 +1041,35 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
+/* ---------- login ---------- */
+const LOGIN_HASH = 'fd934215ec5e4474802d320d3ae3abfd83b9da0023c14cb6c25f73010b3f4de7'; // sha256('usuario:senha')
+const AUTH_KEY = 'escalaOlindense.auth';
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function setupLogin(onOk) {
+  $('#loginGate').hidden = false;
+  setTimeout(() => { const i = $('#loginUser'); if (i) i.focus(); }, 1150);
+  $('#loginCard').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const u = $('#loginUser').value.trim().toLowerCase();
+    const p = $('#loginPass').value;
+    const h = await sha256Hex(u + ':' + p);
+    if (h === LOGIN_HASH) {
+      localStorage.setItem(AUTH_KEY, '1');
+      $('#loginGate').hidden = true;
+      onOk();
+    } else {
+      $('#loginErr').textContent = 'Usuário ou senha errados. Tente de novo.';
+      const card = $('#loginCard');
+      card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+      $('#loginPass').value = '';
+      $('#loginPass').focus();
+    }
+  });
+}
+
 /* ---------- events ---------- */
 document.addEventListener('DOMContentLoaded', () => {
   // loader
@@ -1042,6 +1083,13 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
 
+  // portão de login: a equipe abre os links compartilhados sem senha (branch acima);
+  // quem edita a escala entra com usuário e senha
+  if (localStorage.getItem(AUTH_KEY) === '1') initApp();
+  else setupLogin(initApp);
+});
+
+function initApp() {
   renderMonth();
   renderRoles();
   renderTeam();
@@ -1261,5 +1309,4 @@ document.addEventListener('DOMContentLoaded', () => {
   // ios modal
   $('#iosOk').addEventListener('click', () => { $('#iosBackdrop').hidden = true; });
   $('#iosBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
-});
-
+}
