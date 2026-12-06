@@ -31,6 +31,18 @@
 #coverCard select,#coverCard input{margin-bottom:0}
 #sharedView{max-width:1100px;margin:0 auto;padding:0 14px 90px}
 .share-note{font-size:13px;color:#8a7a5a;font-weight:600;margin:4px 0 12px}
+#loginGate{position:fixed;inset:0;z-index:400;display:flex;align-items:center;justify-content:center;background:#f6efdd;padding:20px}
+#loginGate[hidden]{display:none}
+#loginCard{width:100%;max-width:340px;background:#fff;border-radius:18px;border:2px solid #7A0A10;padding:26px 22px;text-align:center;box-shadow:0 12px 40px rgba(92,6,11,.18)}
+#loginCard .brand-mark{width:52px;height:52px;color:#7A0A10;margin-bottom:6px}
+#loginCard .login-small{font-size:13px;font-weight:700;color:#B5101A;letter-spacing:.04em}
+#loginCard .login-big{font-family:'Bowlby One','Archivo',sans-serif;font-size:22px;color:#7A0A10;margin-bottom:16px}
+#loginCard input{width:100%;margin-bottom:10px;padding:11px 13px;border-radius:12px;border:2px solid #e3d6bb;font-size:15px;font-weight:600;color:#5C060B;background:#fffdf6;box-sizing:border-box}
+#loginCard input:focus{outline:none;border-color:#B5101A}
+#loginErr{color:#B5101A;font-size:13px;font-weight:700;min-height:18px;margin:0 0 8px}
+#loginBtn{width:100%}
+#loginCard.shake{animation:lgshake .35s}
+@keyframes lgshake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
 </style>
 </head>
 <body>
@@ -47,6 +59,19 @@
     </div>
     <div class="loader-sub rise" style="--d:.34s">a escala do mês, na palma da mão</div>
   </div>
+</div>
+
+<!-- LOGIN -->
+<div id="loginGate" hidden>
+  <form id="loginCard" autocomplete="off">
+    <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#farol"></use></svg>
+    <div class="login-small">Mercadinho</div>
+    <div class="login-big">OLINDENSE</div>
+    <input type="text" id="loginUser" placeholder="Usuário" autocomplete="username" required>
+    <input type="password" id="loginPass" placeholder="Senha" autocomplete="current-password" required>
+    <p id="loginErr"></p>
+    <button type="submit" class="btn btn-red" id="loginBtn">Entrar</button>
+  </form>
 </div>
 
 <!-- SVG DEFS: farol (lighthouse) -->
@@ -308,4 +333,3 @@
 <script src="./app.js"></script>
 </body>
 </html>
-
