@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Escala • Mercadinho Olindense</title>
+<meta name="description" content="A escala mensal da equipe do Mercadinho Olindense, no celular. Monte, ajuste, copie e imprima.">
+<meta name="theme-color" content="#7A0A10">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Escala Olindense">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<!-- LOADER -->
+<div id="loader" aria-hidden="true">
+  <div class="loader-inner">
+    <svg class="loader-mark" viewBox="0 0 64 64" aria-hidden="true">
+      <use href="#farol"></use>
+    </svg>
+    <div class="loader-title">
+      <span class="rise" style="--d:.05s">Mercadinho</span>
+      <span class="rise big" style="--d:.18s">OLINDENSE</span>
+    </div>
+    <div class="loader-sub rise" style="--d:.34s">a escala do mês, na palma da mão</div>
+  </div>
+</div>
+
+<!-- SVG DEFS: farol (lighthouse) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="farol">
+      <path d="M22 58 L27 20 H37 L42 58 Z" fill="currentColor"/>
+      <path d="M24.5 44 H39.5 L40.4 51 H23.6 Z" fill="#7A0A10"/>
+      <path d="M26.2 30 H37.8 L38.6 37 H25.4 Z" fill="#7A0A10"/>
+      <rect x="25" y="14" width="14" height="6" rx="1.5" fill="currentColor"/>
+      <circle cx="32" cy="17" r="2.4" fill="#7A0A10"/>
+      <path d="M27 14 A5 5 0 0 1 37 14 Z" fill="currentColor"/>
+      <rect x="30.4" y="6" width="3.2" height="3" rx="1" fill="currentColor"/>
+      <path d="M23 16 L10 11 L10 15 L23 18.4 Z" fill="currentColor" opacity=".5"/>
+      <path d="M41 16 L54 11 L54 15 L41 18.4 Z" fill="currentColor" opacity=".5"/>
+      <rect x="18" y="58" width="28" height="4" rx="2" fill="currentColor"/>
+    </g>
+  </defs>
+</svg>
+
+<!-- HEADER -->
+<header class="app-header">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#farol"></use></svg>
+    <div class="brand-text">
+      <span class="brand-small">Mercadinho</span>
+      <span class="brand-big">OLINDENSE</span>
+    </div>
+  </div>
+  <button id="installBtn" class="btn btn-gold btn-install" hidden>Instalar app</button>
+</header>
+
+<!-- MARQUEE -->
+<div class="marquee" aria-hidden="true">
+  <div class="marquee-track">
+    <span>ESCALA DO MÊS NO CELULAR&nbsp;&nbsp;✦&nbsp;&nbsp;SEM PAPEL&nbsp;&nbsp;✦&nbsp;&nbsp;SEM CONFUSÃO&nbsp;&nbsp;✦&nbsp;&nbsp;MERCADINHO OLINDENSE&nbsp;&nbsp;✦&nbsp;&nbsp;</span>
+    <span>ESCALA DO MÊS NO CELULAR&nbsp;&nbsp;✦&nbsp;&nbsp;SEM PAPEL&nbsp;&nbsp;✦&nbsp;&nbsp;SEM CONFUSÃO&nbsp;&nbsp;✦&nbsp;&nbsp;MERCADINHO OLINDENSE&nbsp;&nbsp;✦&nbsp;&nbsp;</span>
+  </div>
+</div>
+
+<main id="main">
+
+  <!-- VIEW: ESCALA -->
+  <section class="view active" id="view-escala">
+    <div class="month-bar">
+      <button class="icon-btn" id="prevMonth" aria-label="Mês anterior">‹</button>
+      <div class="month-title">
+        <h1 id="monthTitle">dezembro de 2026</h1>
+        <button class="link-btn" id="todayBtn">voltar para hoje</button>
+      </div>
+      <button class="icon-btn" id="nextMonth" aria-label="Próximo mês">›</button>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn-red" id="genBtn">✦ Gerar escala</button>
+      <button class="btn btn-ghost" id="copyBtn">Copiar</button>
+      <button class="btn btn-ghost" id="printBtn">Imprimir</button>
+    </div>
+
+    <div class="grid-wrap" id="gridWrap">
+      <table class="escala" id="escalaTable" aria-label="Escala do mês"></table>
+    </div>
+    <div class="legend" id="legend"></div>
+    <p class="hint">Toque em um dia para escolher o turno. Arraste a tabela para o lado para ver o mês inteiro.</p>
+  </section>
+
+  <!-- VIEW: EQUIPE -->
+  <section class="view" id="view-equipe">
+    <h2 class="view-title">Equipe</h2>
+    <form class="card form-card" id="empForm">
+      <div class="form-row">
+        <input type="text" id="empName" placeholder="Nome do funcionário" maxlength="30" required>
+        <select id="empRole"></select>
+      </div>
+      <div class="form-row" id="customRoleRow" hidden>
+        <input type="text" id="empRoleCustom" placeholder="Qual função?" maxlength="24">
+      </div>
+      <button class="btn btn-red btn-block" type="submit">Adicionar à equipe</button>
+    </form>
+    <div class="card-list" id="empList"></div>
+  </section>
+
+  <!-- VIEW: TURNOS -->
+  <section class="view" id="view-turnos">
+    <h2 class="view-title">Turnos</h2>
+    <form class="card form-card" id="shiftForm">
+      <div class="form-row">
+        <input type="text" id="shiftName" placeholder="Nome do turno (ex: Manhã)" maxlength="18" required>
+        <input type="text" id="shiftShort" placeholder="Sigla" maxlength="2" required class="input-short">
+      </div>
+      <div class="form-row">
+        <label class="time-label">das <input type="time" id="shiftStart" value="07:00" required></label>
+        <label class="time-label">às <input type="time" id="shiftEnd" value="15:00" required></label>
+      </div>
+      <div class="swatches" id="swatches"></div>
+      <button class="btn btn-red btn-block" type="submit">Adicionar turno</button>
+    </form>
+    <div class="card-list" id="shiftList"></div>
+  </section>
+
+  <!-- VIEW: RESUMO -->
+  <section class="view" id="view-resumo">
+    <h2 class="view-title">Resumo do mês</h2>
+    <div id="warnList" class="warn-list"></div>
+    <div class="card-list" id="summaryList"></div>
+  </section>
+
+</main>
+
+<!-- BOTTOM NAV -->
+<nav class="bottom-nav">
+  <button class="nav-btn active" data-view="escala"><span class="nav-ico">▦</span>Escala</button>
+  <button class="nav-btn" data-view="equipe"><span class="nav-ico">☺</span>Equipe</button>
+  <button class="nav-btn" data-view="turnos"><span class="nav-ico">◔</span>Turnos</button>
+  <button class="nav-btn" data-view="resumo"><span class="nav-ico">✓</span>Resumo</button>
+</nav>
+
+<!-- SHEET (pick shift) -->
+<div class="sheet-backdrop" id="sheetBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <h3 id="sheetTitle">Dia</h3>
+    <div class="sheet-options" id="sheetOptions"></div>
+  </div>
+</div>
+
+<!-- MODAL (generate) -->
+<div class="sheet-backdrop" id="genBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <h3>Gerar escala do mês</h3>
+    <div class="gen-body">
+      <p class="gen-label">Modelo de folgas</p>
+      <div class="seg" id="genPattern">
+        <button type="button" class="seg-btn active" data-v="5x2">5x2 <small>2 folgas/sem</small></button>
+        <button type="button" class="seg-btn" data-v="6x1">6x1 <small>1 folga/sem</small></button>
+      </div>
+      <p class="gen-label">Turnos em rodízio</p>
+      <div class="check-list" id="genShifts"></div>
+      <label class="check-line"><input type="checkbox" id="genSunday" checked> Folga no domingo em rodízio</label>
+      <label class="check-line"><input type="checkbox" id="genOverwrite"> Substituir a escala atual deste mês</label>
+      <button class="btn btn-red btn-block" id="genRun">Gerar agora</button>
+      <button class="btn btn-ghost btn-block" id="genCancel">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL (install help) -->
+<div class="sheet-backdrop" id="iosBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <h3>Usar como app</h3>
+    <div class="gen-body">
+      <p id="iosText">No iPhone: toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. No Android: toque no menu <strong>⋮</strong> e depois em <strong>Instalar app</strong>.</p>
+      <button class="btn btn-red btn-block" id="iosOk">Entendi</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<!-- PRINT AREA -->
+<div id="printArea" hidden></div>
+
+<script src="./app.js"></script>
+</body>
+</html>
