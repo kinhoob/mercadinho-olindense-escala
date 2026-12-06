@@ -16,6 +16,14 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./styles.css">
+<style>
+.rchips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.rchip input{position:absolute;opacity:0;pointer-events:none}
+.rchip span{display:inline-block;padding:8px 13px;border-radius:999px;border:2px solid #B5101A;font-weight:700;font-size:14px;color:#7A0A10;background:#fff}
+.rchip input:checked+span{background:#B5101A;color:#FFC55B}
+#empForm select,#empForm input[type=text],#shiftForm select{width:100%;margin-bottom:10px}
+.enote{font-style:italic;opacity:.8}
+</style>
 </head>
 <body>
 
@@ -101,14 +109,20 @@
   <section class="view" id="view-equipe">
     <h2 class="view-title">Equipe</h2>
     <form class="card form-card" id="empForm">
-      <div class="form-row">
-        <input type="text" id="empName" placeholder="Nome do funcionário" maxlength="30" required>
-        <select id="empRole"></select>
-      </div>
-      <div class="form-row" id="customRoleRow" hidden>
-        <input type="text" id="empRoleCustom" placeholder="Qual função?" maxlength="24">
-      </div>
-      <button class="btn btn-red btn-block" type="submit">Adicionar à equipe</button>
+      <input type="text" id="empName" placeholder="Nome do funcionário" maxlength="30" required>
+      <p class="gen-label">Funções (marque todas)</p>
+      <div class="rchips" id="empRoles"></div>
+      <input type="text" id="empRoleCustom" placeholder="Outra função (opcional)" maxlength="24">
+      <p class="gen-label">Quando pode trabalhar</p>
+      <select id="empPeriod">
+        <option value="">Qualquer turno</option>
+        <option value="manha">Só de manhã</option>
+        <option value="tarde">Só à tarde</option>
+        <option value="integral">Dia todo (abertura ao fechamento)</option>
+      </select>
+      <label class="check-line"><input type="checkbox" id="empExtra"> Às vezes cobre o outro período (manual, o gerador não usa)</label>
+      <button class="btn btn-red btn-block" type="submit" id="empSubmit">Adicionar à equipe</button>
+      <button class="btn btn-ghost btn-block" type="button" id="empCancel" hidden>Cancelar edição</button>
     </form>
     <div class="card-list" id="empList"></div>
   </section>
@@ -124,6 +138,10 @@
       <div class="form-row">
         <label class="time-label">das <input type="time" id="shiftStart" value="07:00" required></label>
         <label class="time-label">às <input type="time" id="shiftEnd" value="15:00" required></label>
+      </div>
+      <div class="form-row">
+        <select id="shiftPeriod"><option value="manha">Período: manhã</option><option value="tarde">Período: tarde</option><option value="integral">Período: dia todo</option></select>
+        <select id="shiftPause"><option value="0">Sem pausa</option><option value="60">Pausa 1h</option><option value="120">Pausa 2h</option></select>
       </div>
       <div class="swatches" id="swatches"></div>
       <button class="btn btn-red btn-block" type="submit">Adicionar turno</button>
