@@ -40,12 +40,21 @@ function nationalHolidays(y) {
   off(-48, 'Carnaval'); off(-47, 'Carnaval'); off(-2, 'Sexta-feira Santa'); off(60, 'Corpus Christi');
   return out;
 }
-function holidayOf(y, m, d) {
+function holidayInfo(y, m, d) {
   const k = dayKey(y, m, d);
   const custom = state.holidays || {};
-  if (k in custom) return custom[k] || null;
-  return nationalHolidays(y)[k] || null;
+  if (k in custom) {
+    const v = custom[k];
+    if (v === '' || v == null) return null;
+    if (typeof v === 'string') return { name: v, close13: true };
+    return { name: v.n || 'Feriado', close13: v.c !== false };
+  }
+  const n = nationalHolidays(y)[k];
+  return n ? { name: n, close13: true } : null;
 }
+function holidayOf(y, m, d) { const h = holidayInfo(y, m, d); return h ? h.name : null; }
+/* true quando o feriado encurta o dia (loja abre 7h20 e fecha às 13h) */
+function holidayShort(y, m, d) { const h = holidayInfo(y, m, d); return !!(h && h.close13); }
 function defaultCoverage() {
   return [
     { id: uid(), role: 'Caixa', period: 'manha', min: 2 },
@@ -167,6 +176,11 @@ if (state.rev < 8) {
   if (al && !(al.periods || []).includes('integral')) al.periods = ['integral'];
   state.rev = 8; save();
 }
+/* migração: feriados ganham a opção de fechar às 13h ou não (valores antigos seguem válidos) */
+if (state.rev < 9) {
+  state.holidays = state.holidays || {};
+  state.rev = 9; save();
+}
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
@@ -198,8 +212,8 @@ function periodOf(sh) {
 function okShift(e, sh) { return !e.periods.length || e.periods.includes(periodOf(sh)); }
 function usualShift(e, sh) { return okShift(e, sh); }
 function permitted(e, sh) { return okShift(e, sh) || (e.extra || []).includes(periodOf(sh)); }
-/* em feriado a loja fecha às 13h: todo mundo que trabalha vem cedo, sem alerta de disponibilidade */
-function permittedOn(e, sh, y, m, d) { return holidayOf(y, m, d) ? true : permitted(e, sh); }
+/* em feriado que fecha às 13h todo mundo que trabalha vem cedo, sem alerta de disponibilidade */
+function permittedOn(e, sh, y, m, d) { return holidayShort(y, m, d) ? true : permitted(e, sh); }
 function coversOn(e, sid, period, hol) {
   if (!sid || sid === 'folga' || sid === 'ferias') return false;
   const sh = shiftById(sid);
@@ -223,8 +237,8 @@ function daysInMonth(y, m) { return new Date(y, m, 0).getDate(); }
 function weekday(y, m, d) { return new Date(y, m - 1, d).getDay(); }
 function fmtHour(t) { return t.replace(':', 'h').replace(/h00$/, 'h'); }
 function hoursOf(sh, e, y, m, d) {
-  if (y !== undefined && holidayOf(y, m, d)) {
-    // feriado: 7h20 às 13h, sem descontar pausa
+  if (y !== undefined && holidayShort(y, m, d)) {
+    // feriado que fecha às 13h: 7h20 às 13h, sem descontar pausa
     const [h1, m1] = HOLIDAY_START.split(':').map(Number);
     const [h2, m2] = HOLIDAY_CLOSE.split(':').map(Number);
     return ((h2 * 60 + m2) - (h1 * 60 + m1)) / 60;
@@ -236,9 +250,9 @@ function hoursOf(sh, e, y, m, d) {
   const p = (sh.pause && e && e.pause != null) ? e.pause : (sh.pause || 0);
   return Math.max(0, mins - p) / 60;
 }
-/* horário exibido para um dia (feriado encurta tudo para 7h20-13h) */
+/* horário exibido para um dia (feriado que fecha às 13h encurta tudo para 7h20-13h) */
 function shiftHoursText(sh, y, m, d) {
-  if (y !== undefined && holidayOf(y, m, d)) return fmtHour(HOLIDAY_START) + '–' + fmtHour(HOLIDAY_CLOSE);
+  if (y !== undefined && holidayShort(y, m, d)) return fmtHour(HOLIDAY_START) + '–' + fmtHour(HOLIDAY_CLOSE);
   return fmtHour(sh.start) + '–' + fmtHour(sh.end);
 }
 function monthSched() { return state.schedule[state.month] || {}; }
@@ -282,8 +296,8 @@ function renderGrid() {
   let html = '<thead><tr><th class="l" style="position:sticky;left:0">Equipe</th>';
   for (let d = 1; d <= dim; d++) {
     const wd = weekday(y, m, d);
-    const hol = holidayOf(y, m, d);
-    html += `<th class="${wd === 0 ? 'sunday' : ''}${hol ? ' holiday' : ''}"${hol ? ` title="${esc(hol)} • loja fecha às 13h"` : ''}>${DLET[wd]}<span class="dnum">${d}${hol ? ' ✦' : ''}</span></th>`;
+    const holI = holidayInfo(y, m, d);
+    html += `<th class="${wd === 0 ? 'sunday' : ''}${holI ? ' holiday' : ''}"${holI ? ` title="${esc(holI.name)} • ${holI.close13 ? 'loja fecha às 13h' : 'expediente normal'}"` : ''}>${DLET[wd]}<span class="dnum">${d}${holI ? ' ✦' : ''}</span></th>`;
   }
   html += '</tr></thead><tbody>';
 
@@ -499,8 +513,8 @@ function renderSummary() {
     for (let d = 1; d <= dim; d++) {
       const anySet = state.employees.some(e => (sched[e.id] || {})[d]);
       if (!anySet) continue;
-      const hol = holidayOf(y, m, d);
-      if (hol && r.period === 'tarde') continue; // em feriado a loja fecha às 13h
+      const hol = holidayShort(y, m, d);
+      if (hol && r.period === 'tarde') continue; // feriado que fecha às 13h não tem tarde
       const on = people.filter(e => coversOn(e, (sched[e.id] || {})[d], r.period, hol)).length;
       if (on < r.min) holes.push(on === 0 ? d : `${d} (só ${on})`);
     }
@@ -603,7 +617,7 @@ function runGen(again) {
 
   // cobertura mínima: remaneja quem já trabalha no dia para cobrir função/turno em falta (não mexe em folgas)
   for (let d = 1; d <= dim; d++) {
-    const hol = holidayOf(y, m, d);
+    const hol = holidayShort(y, m, d);
     for (const r of state.coverage || []) {
       if (hol && r.period === 'tarde') continue;
       const people = state.employees.filter(e => e.roles.includes(r.role));
@@ -697,8 +711,8 @@ function copySchedule() {
       if (sh) lines.push(`• ${e.name} — ${sh.name} (${shiftHoursText(sh, y, m, d)})`);
     }
     if (!lines.length && !off) continue;
-    const hol = holidayOf(y, m, d);
-    txt += `\n*${DNAME[weekday(y, m, d)].toUpperCase()} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}${hol ? ' • FERIADO (loja fecha às 13h)' : ''}*\n`;
+    const holI = holidayInfo(y, m, d);
+    txt += `\n*${DNAME[weekday(y, m, d)].toUpperCase()} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}${holI ? ' • FERIADO' + (holI.close13 ? ' (loja fecha às 13h)' : '') : ''}*\n`;
     txt += lines.join('\n') + (lines.length ? '\n' : '');
     if (off) txt += `(${off} de folga)\n`;
   }
@@ -719,7 +733,7 @@ function printSchedule() {
   const sched = monthSched();
   let html = `<h1>Escala • Mercadinho Olindense</h1><div class="psub">${MESES[m - 1]} de ${y} — gerada em ${new Date().toLocaleDateString('pt-BR')}</div>`;
   const hols = [];
-  for (let d = 1; d <= dim; d++) { const h = holidayOf(y, m, d); if (h) hols.push(`${d}: ${h} (fecha às 13h)`); }
+  for (let d = 1; d <= dim; d++) { const h = holidayInfo(y, m, d); if (h) hols.push(`${d}: ${h.name}${h.close13 ? ' (fecha às 13h)' : ' (expediente normal)'}`); }
   if (hols.length) html += `<div class="psub">Feriados — ${esc(hols.join(' • '))}</div>`;
   html += '<table><thead><tr><th class="l">Equipe</th>';
   for (let d = 1; d <= dim; d++) html += `<th>${DLET[weekday(y, m, d)]}<br>${d}${holidayOf(y, m, d) ? ' ✦' : ''}</th>`;
@@ -765,9 +779,9 @@ function personText(e) {
     if (sid === 'ferias') { txt += `\n${dw} ${dd} — Férias`; continue; }
     const sh = shiftById(sid);
     if (!sh) continue;
-    const hol = holidayOf(y, m, d);
+    const holI = holidayInfo(y, m, d);
     hours += hoursOf(sh, e, y, m, d);
-    txt += `\n${dw} ${dd} — ${sh.name} (${shiftHoursText(sh, y, m, d)})${hol ? ' • feriado, fecha às 13h' : ''}`;
+    txt += `\n${dw} ${dd} — ${sh.name} (${shiftHoursText(sh, y, m, d)})${holI ? ' • feriado' + (holI.close13 ? ', fecha às 13h' : '') : ''}`;
   }
   if (offs.length) txt += `\n\n*Folgas:* ${offs.join(', ')}`;
   txt += `\n*Total:* ${Math.round(hours * 10) / 10}h no mês`;
@@ -791,15 +805,30 @@ function renderHolidays() {
   const dim = daysInMonth(y, m);
   const items = [];
   for (let d = 1; d <= dim; d++) {
-    const h = holidayOf(y, m, d);
-    if (h) items.push({ d, name: h });
+    const h = holidayInfo(y, m, d);
+    if (h) items.push({ d, name: h.name, close13: h.close13 });
   }
   $('#holList').innerHTML = items.length ? items.map(x => `<div class="hist-item" style="border:1px solid #e3d6bb;border-radius:12px;padding:10px 12px;margin-bottom:8px">
-    <strong>${x.d} de ${MESES[m - 1]}</strong> — ${esc(x.name)}<br><small>loja abre 7h20 e fecha às 13h</small>
-    <div style="margin-top:6px"><button class="btn btn-ghost" data-holdel="${x.d}">Não é feriado pra loja</button></div></div>`).join('')
+    <strong>${x.d} de ${MESES[m - 1]}</strong> — ${esc(x.name)}<br><small>${x.close13 ? 'loja abre 7h20 e fecha às 13h' : 'expediente normal'}</small>
+    <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+      <button class="btn btn-ghost" data-holtoggle="${x.d}">${x.close13 ? 'Não fechar às 13h' : 'Fechar às 13h'}</button>
+      <button class="btn btn-ghost" data-holdel="${x.d}">Não é feriado pra loja</button>
+    </div></div>`).join('')
     : '<p class="gen-label">Nenhum feriado neste mês.</p>';
 }
 function holidayClick(ev) {
+  const tg = ev.target.closest('[data-holtoggle]');
+  if (tg) {
+    const { y, m } = monthParts();
+    const d = Number(tg.dataset.holtoggle);
+    const cur = holidayInfo(y, m, d);
+    if (!cur) return;
+    state.holidays = state.holidays || {};
+    state.holidays[dayKey(y, m, d)] = { n: cur.name, c: !cur.close13 };
+    save(); renderHolidays(); renderMonth();
+    toast(cur.close13 ? 'Dia ' + d + ': expediente normal.' : 'Dia ' + d + ': loja fecha às 13h.');
+    return;
+  }
   const del = ev.target.closest('[data-holdel]');
   if (del) {
     const { y, m } = monthParts();
@@ -816,7 +845,7 @@ function addHoliday() {
   const name = $('#holName').value.trim() || 'Feriado';
   if (!d || d < 1 || d > dim) { toast('Dia inválido para este mês.'); return; }
   state.holidays = state.holidays || {};
-  state.holidays[dayKey(y, m, d)] = name;
+  state.holidays[dayKey(y, m, d)] = { n: name, c: $('#holClose13').checked };
   $('#holDay').value = ''; $('#holName').value = '';
   save(); renderHolidays(); renderMonth();
   toast('Feriado marcado: ' + d + ' de ' + MESES[m - 1] + '.');
@@ -889,7 +918,7 @@ function buildSharePayload() {
   const sched = monthSched();
   const sh = state.shifts.map(s => [s.name, s.short, s.start, s.end, s.pause || 0, s.color, s.text, periodOf(s)]);
   const holMap = {};
-  for (let d = 1; d <= dim; d++) { const h = holidayOf(y, m, d); if (h) holMap[d] = h; }
+  for (let d = 1; d <= dim; d++) { const h = holidayInfo(y, m, d); if (h) holMap[d] = [h.name, h.close13 ? 1 : 0]; }
   const tm = state.employees.map(e => {
     const row = sched[e.id] || {};
     let codes = '';
@@ -933,10 +962,12 @@ function renderSharedView(data, pIdx) {
   const [y, m] = data.m.split('-').map(Number);
   const dim = daysInMonth(y, m);
   const shifts = data.sh.map(a => ({ name: a[0], short: a[1], start: a[2], end: a[3], pause: a[4], color: a[5], text: a[6], period: a[7] }));
-  const hol = d => (data.h || {})[d] || null;
-  const hText = (sh, d) => hol(d) ? '7h20–13h' : fmtHour(sh.start) + '–' + fmtHour(sh.end);
+  const holInfo = d => { const v = (data.h || {})[d]; if (v == null || v === '') return null; if (typeof v === 'string') return { name: v, close13: true }; return { name: v[0], close13: !!v[1] }; };
+  const hol = d => { const h = holInfo(d); return h ? h.name : null; };
+  const hText = (sh, d) => { const h = holInfo(d); return h && h.close13 ? '7h20–13h' : fmtHour(sh.start) + '–' + fmtHour(sh.end); };
   const hHours = (sh, d) => {
-    if (hol(d)) return 5 + 40 / 60;
+    const h = holInfo(d);
+    if (h && h.close13) return 5 + 40 / 60;
     const [h1, m1] = sh.start.split(':').map(Number);
     const [h2, m2] = sh.end.split(':').map(Number);
     let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
@@ -955,7 +986,8 @@ function renderSharedView(data, pIdx) {
   html += '<div class="grid-wrap"><table class="escala"><thead><tr><th class="l" style="position:sticky;left:0">Equipe</th>';
   for (let d = 1; d <= dim; d++) {
     const wd = weekday(y, m, d);
-    html += `<th class="${wd === 0 ? 'sunday' : ''}${hol(d) ? ' holiday' : ''}"${hol(d) ? ` title="${esc(hol(d))} • loja fecha às 13h"` : ''}>${DLET[wd]}<span class="dnum">${d}${hol(d) ? ' ✦' : ''}</span></th>`;
+    const hi = holInfo(d);
+    html += `<th class="${wd === 0 ? 'sunday' : ''}${hi ? ' holiday' : ''}"${hi ? ` title="${esc(hi.name)} • ${hi.close13 ? 'loja fecha às 13h' : 'expediente normal'}"` : ''}>${DLET[wd]}<span class="dnum">${d}${hi ? ' ✦' : ''}</span></th>`;
   }
   html += '</tr></thead><tbody>';
   data.tm.forEach((t, i) => {
@@ -1244,6 +1276,15 @@ function initApp() {
   $('#regenBtn').addEventListener('click', () => {
     if (!lastGen) { openGen(); return; }
     runGen(true);
+  });
+  $('#clearBtn').addEventListener('click', () => {
+    const sched = monthSched();
+    if (!Object.keys(sched).length) { toast('A escala de ' + monthLabel(state.month) + ' já está vazia.'); return; }
+    if (!confirm('Limpar toda a escala de ' + monthLabel(state.month) + '? Uma cópia fica guardada no Histórico.')) return;
+    pushHistory('Antes de limpar (com seus ajustes)', sched);
+    state.schedule[state.month] = {};
+    save(); renderMonth();
+    toast('Escala limpa. A versão anterior está no Histórico.');
   });
   $('#histBtn').addEventListener('click', openHistory);
   $('#histList').addEventListener('click', histClick);
