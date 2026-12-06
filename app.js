@@ -181,6 +181,12 @@ if (state.rev < 9) {
   state.holidays = state.holidays || {};
   state.rev = 9; save();
 }
+/* migração: zerar a escala e o histórico (apresentação da loja; equipe, turnos, cobertura e feriados ficam) */
+if (state.rev < 10) {
+  state.schedule = {};
+  state.history = [];
+  state.rev = 10; save();
+}
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
