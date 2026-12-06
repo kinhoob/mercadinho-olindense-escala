@@ -49,9 +49,9 @@ function seedState() {
   return {
     employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '', travel: t[5] || null })),
     shifts: [
-      { id: uid(), name: 'Manhã',    short: 'M', start: '07:00', end: '13:00', pause: 0,   period: 'manha',    color: '#FFC55B', text: '#5C060B' },
-      { id: uid(), name: 'Tarde',    short: 'T', start: '13:00', end: '19:00', pause: 0,   period: 'tarde',    color: '#E4572E', text: '#FFFFFF' },
-      { id: uid(), name: 'Dia todo', short: 'D', start: '07:00', end: '19:00', pause: 120, period: 'integral', color: '#B5101A', text: '#FFFFFF' },
+      { id: uid(), name: 'Manhã',    short: 'M', start: '07:20', end: '13:00', pause: 0,   period: 'manha',    color: '#FFC55B', text: '#5C060B' },
+      { id: uid(), name: 'Tarde',    short: 'T', start: '13:00', end: '20:00', pause: 0,   period: 'tarde',    color: '#E4572E', text: '#FFFFFF' },
+      { id: uid(), name: 'Dia todo', short: 'D', start: '07:20', end: '20:00', pause: 120, period: 'integral', color: '#B5101A', text: '#FFFFFF' },
     ],
     schedule: {},
     month: monthKey(now.getFullYear(), now.getMonth() + 1),
@@ -77,6 +77,15 @@ if ((state.rev || 0) < 2) {
     }
   });
   state.rev = 2; save();
+}
+/* migração: horário real da loja, 7h20 às 20h */
+if (state.rev < 3) {
+  state.shifts.forEach(sh => {
+    if (sh.name === 'Manhã' && sh.start === '07:00' && sh.end === '13:00') sh.start = '07:20';
+    if (sh.name === 'Tarde' && sh.start === '13:00' && sh.end === '19:00') sh.end = '20:00';
+    if (sh.name === 'Dia todo' && sh.start === '07:00' && sh.end === '19:00') { sh.start = '07:20'; sh.end = '20:00'; }
+  });
+  state.rev = 3; save();
 }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
