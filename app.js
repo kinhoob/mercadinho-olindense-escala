@@ -1,7 +1,7 @@
 /* ===== Escala Mercadinho Olindense ===== */
 'use strict';
 
-const LS_KEY = 'escalaOlindense.v1';
+const LS_KEY = 'escalaOlindense.v2';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
@@ -13,25 +13,45 @@ const SPECIAL = [
   { id: 'folga',  name: 'Folga',  short: '—',  special: true, color: '#EFE3CB', text: '#8a7a5a' },
   { id: 'ferias', name: 'Férias', short: 'FE', special: true, color: '#5C060B', text: '#FFC55B' },
 ];
-const ROLES = ['Caixa', 'Balcão', 'Reposição', 'Açougue', 'Padaria', 'Estoque', 'Frios', 'Gerente'];
+const ROLES = ['Caixa', 'Gerente', 'Embalagem', 'Seção', 'Salão', 'Açougue', 'Frios e verduras', 'Conferente', 'Limpeza', 'CEASA'];
+const COVER_ROLES = ['Caixa', 'Açougue', 'Gerente'];
+const PERIODS = { manha: 'Manhã', tarde: 'Tarde', integral: 'Dia todo' };
 const SWATCH_COLORS = ['#FFC55B', '#F0A93B', '#E4572E', '#B5101A', '#7A0A10', '#3D9B6C', '#4A7FD4', '#8A5CB8'];
+
+/* ---------- equipe real (periods: vazio = qualquer turno) ---------- */
+const TEAM = [
+  ['Ana Laurindo',  ['Seção', 'Embalagem'], []],
+  ['Ana Etelvino',  ['Caixa', 'Gerente', 'Embalagem'], []],
+  ['Paula',         ['Gerente', 'Embalagem'], ['integral'], [], 'Vem de manhã e sai no fechamento da loja'],
+  ['Gabi',          ['Gerente', 'Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã, vai embora às 13h'],
+  ['Maria da Luz',  ['Caixa'], ['integral'], [], 'Chega na abertura e sai no fechamento'],
+  ['Luciano',       ['Caixa', 'Embalagem'], ['tarde'], ['manha'], 'Chega à tarde; às vezes de manhã, substituindo a Maria da Luz'],
+  ['Jéssica',       ['Caixa', 'Embalagem'], ['tarde'], [], 'Só chega à tarde'],
+  ['Lara',          ['Caixa', 'Embalagem'], ['manha'], [], 'Só de manhã'],
+  ['Matheus',       ['Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã'],
+  ['Mauricinho',    ['Açougue'], []],
+  ['Maurício',      ['Frios e verduras'], [], [], 'Balcão dos frios e pesagem das verduras'],
+  ['André',         ['Açougue', 'Salão'], []],
+  ['Carlos',        ['Açougue', 'Salão', 'Seção', 'Frios e verduras'], []],
+  ['Uilton',        ['Limpeza', 'Salão'], []],
+  ['Gilson',        ['Limpeza'], []],
+  ['Dorgival',      ['Salão'], []],
+  ['Anderson',      ['Salão', 'Seção', 'Conferente', 'Frios e verduras'], []],
+  ['Rogério',       ['Seção', 'Salão', 'Conferente'], []],
+  ['Luan',          ['Frios e verduras', 'Seção', 'Salão', 'CEASA'], [], [], 'CEASA de vez em quando'],
+  ['Marcos',        ['Açougue'], []],
+  ['Ninha',         ['Embalagem'], ['integral'], [], 'Só embala. Vem de manhã, almoço longo, sai no fechamento'],
+];
 
 /* ---------- state ---------- */
 function seedState() {
   const now = new Date();
   return {
-    employees: [
-      { id: uid(), name: 'Sandra', role: 'Caixa' },
-      { id: uid(), name: 'Paulo',  role: 'Caixa' },
-      { id: uid(), name: 'Lúcia',  role: 'Balcão' },
-      { id: uid(), name: 'Jorge',  role: 'Reposição' },
-      { id: uid(), name: 'Marta',  role: 'Padaria' },
-      { id: uid(), name: 'Rafa',   role: 'Açougue' },
-    ],
+    employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '' })),
     shifts: [
-      { id: uid(), name: 'Manhã',      short: 'M', start: '07:00', end: '15:00', color: '#FFC55B', text: '#5C060B' },
-      { id: uid(), name: 'Tarde',      short: 'T', start: '12:00', end: '20:00', color: '#E4572E', text: '#FFFFFF' },
-      { id: uid(), name: 'Fechamento', short: 'F', start: '13:00', end: '21:00', color: '#B5101A', text: '#FFFFFF' },
+      { id: uid(), name: 'Manhã',    short: 'M', start: '07:00', end: '13:00', pause: 0,   period: 'manha',    color: '#FFC55B', text: '#5C060B' },
+      { id: uid(), name: 'Tarde',    short: 'T', start: '13:00', end: '19:00', pause: 0,   period: 'tarde',    color: '#E4572E', text: '#FFFFFF' },
+      { id: uid(), name: 'Dia todo', short: 'D', start: '07:00', end: '19:00', pause: 120, period: 'integral', color: '#B5101A', text: '#FFFFFF' },
     ],
     schedule: {},
     month: monthKey(now.getFullYear(), now.getMonth() + 1),
@@ -46,6 +66,25 @@ function load() {
 function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 
 let state = load() || seedState();
+state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; });
+
+function rolesText(e) { return e.roles.join(' • ') || 'Geral'; }
+function periodOf(sh) {
+  if (sh.period) return sh.period;
+  const s = Number(sh.start.split(':')[0]), en = Number(sh.end.split(':')[0]);
+  if (s >= 12) return 'tarde';
+  if (en <= 14) return 'manha';
+  return 'integral';
+}
+function okShift(e, sh) { return !e.periods.length || e.periods.includes(periodOf(sh)); }
+function usualShift(e, sh) { return okShift(e, sh); }
+function permitted(e, sh) { return okShift(e, sh) || (e.extra || []).includes(periodOf(sh)); }
+function availText(e) {
+  if (!e.periods.length) return 'qualquer turno';
+  let t = e.periods.map(p => PERIODS[p].toLowerCase()).join(' + ');
+  if (e.extra && e.extra.length) t += ' (às vezes ' + e.extra.map(p => PERIODS[p].toLowerCase()).join(', ') + ')';
+  return t;
+}
 
 /* ---------- helpers ---------- */
 function allShiftTypes() { return [...state.shifts, ...SPECIAL]; }
@@ -59,7 +98,7 @@ function hoursOf(sh) {
   const [h2, m2] = sh.end.split(':').map(Number);
   let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
   if (mins <= 0) mins += 24 * 60;
-  return mins / 60;
+  return Math.max(0, mins - (sh.pause || 0)) / 60;
 }
 function monthSched() { return state.schedule[state.month] || {}; }
 function weeksOfMonth(y, m) {
@@ -110,7 +149,7 @@ function renderGrid() {
     html += `<tr><th>Sem equipe</th><td colspan="${dim}"><div class="cell">Adicione pessoas na aba Equipe</div></td></tr>`;
   }
   for (const e of state.employees) {
-    html += `<tr><th><span class="ename">${esc(e.name)}</span><span class="erole">${esc(e.role)}</span></th>`;
+    html += `<tr><th><span class="ename">${esc(e.name)}</span><span class="erole">${esc(rolesText(e))}</span></th>`;
     const row = (sched[e.id]) || {};
     for (let d = 1; d <= dim; d++) {
       const wd = weekday(y, m, d);
@@ -118,8 +157,9 @@ function renderGrid() {
       const sh = sid ? shiftById(sid) : null;
       const isToday = isThisMonth && d === today.getDate();
       if (sh) {
+        const bad = !sh.special && !permitted(e, sh);
         html += `<td class="${wd === 0 ? 'sunday' : ''}" data-emp="${e.id}" data-day="${d}" title="${esc(sh.name)}">
-          <div class="cell" style="background:${sh.color};color:${sh.text};${isToday ? 'outline:3px solid #2B0A0C;outline-offset:-3px;' : ''}">${esc(sh.short)}</div></td>`;
+          <div class="cell" style="background:${sh.color};color:${sh.text};${isToday ? 'outline:3px solid #2B0A0C;outline-offset:-3px;' : ''}${bad ? 'box-shadow:inset 0 0 0 3px #fff, inset 0 0 0 5px #D00000;' : ''}">${esc(sh.short)}</div></td>`;
       } else {
         html += `<td class="empty ${wd === 0 ? 'sunday' : ''}" data-emp="${e.id}" data-day="${d}">
           <div class="cell" style="${isToday ? 'outline:3px solid #2B0A0C;outline-offset:-3px;' : ''}">+</div></td>`;
@@ -150,8 +190,10 @@ function openSheet(empId, day) {
   $('#sheetTitle').textContent = `${e.name} • ${DNAME[weekday(y, m, day)]} ${day}/${String(m).padStart(2, '0')}`;
   let html = '';
   for (const s of allShiftTypes()) {
-    const sub = s.special ? (s.id === 'folga' ? 'dia de descanso' : 'período de férias')
+    const off = !s.special && !permitted(e, s);
+    const sub0 = s.special ? (s.id === 'folga' ? 'dia de descanso' : 'período de férias')
                           : `${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h`;
+    const sub = off ? sub0 + ' • fora da disponibilidade' : sub0;
     html += `<button class="opt" data-sid="${s.id}">
       <span class="dot" style="background:${s.color};color:${s.text}">${esc(s.short)}</span>
       <span>${esc(s.name)}<small>${sub}</small></span></button>`;
@@ -163,11 +205,12 @@ function openSheet(empId, day) {
 function closeSheet() { $('#sheetBackdrop').hidden = true; sheetCtx = null; }
 
 /* ---------- EQUIPE view ---------- */
+let editingEmp = null;
 function renderRoles() {
-  const custom = [...new Set(state.employees.map(e => e.role))].filter(r => !ROLES.includes(r));
-  $('#empRole').innerHTML =
-    [...ROLES, ...custom].map(r => `<option>${esc(r)}</option>`).join('') +
-    '<option value="__custom">Outra função…</option>';
+  const custom = [...new Set(state.employees.flatMap(e => e.roles))].filter(r => !ROLES.includes(r));
+  const sel = editingEmp ? (state.employees.find(x => x.id === editingEmp) || { roles: [] }).roles : [];
+  $('#empRoles').innerHTML = [...ROLES, ...custom].map(r =>
+    `<label class="rchip"><input type="checkbox" value="${esc(r)}" ${sel.includes(r) ? 'checked' : ''}><span>${esc(r)}</span></label>`).join('');
 }
 function renderTeam() {
   const sched = monthSched();
@@ -180,12 +223,23 @@ function renderTeam() {
     const worked = Object.values(sched[e.id] || {}).filter(v => v && v !== 'folga' && v !== 'ferias').length;
     return `<div class="card person-card">
       <div class="avatar">${esc(e.name[0] || '?').toUpperCase()}</div>
-      <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(e.role)} • ${worked} dias neste mês</div></div>
+      <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(rolesText(e))}</div>
+      <div class="t2">Disponível: ${esc(availText(e))} • ${worked} dias neste mês</div>${e.note ? `<div class="t2 enote">${esc(e.note)}</div>` : ''}</div>
       <div class="card-actions">
         <button class="mini-btn" data-act="edit-emp" data-id="${e.id}">Editar</button>
         <button class="mini-btn danger" data-act="del-emp" data-id="${e.id}">✕</button>
       </div></div>`;
   }).join('');
+}
+function resetEmpForm() {
+  editingEmp = null;
+  $('#empName').value = '';
+  $('#empRoleCustom').value = '';
+  $('#empPeriod').value = '';
+  $('#empExtra').checked = false;
+  $('#empSubmit').textContent = 'Adicionar à equipe';
+  $('#empCancel').hidden = true;
+  renderRoles();
 }
 
 /* ---------- TURNOS view ---------- */
@@ -204,7 +258,7 @@ function renderShifts() {
   let html = state.shifts.map(s => `<div class="card shift-card">
       <div class="shift-dot" style="background:${s.color};color:${s.text}">${esc(s.short)}</div>
       <div class="card-info"><div class="t1">${esc(s.name)}</div>
-      <div class="t2">${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h por dia</div></div>
+      <div class="t2">${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h por dia${s.pause ? ' (pausa ' + s.pause / 60 + 'h)' : ''} • ${PERIODS[periodOf(s)].toLowerCase()}</div></div>
       <div class="card-actions">
         <button class="mini-btn" data-act="edit-shift" data-id="${s.id}">Editar</button>
         <button class="mini-btn danger" data-act="del-shift" data-id="${s.id}">✕</button>
@@ -248,6 +302,10 @@ function renderSummary() {
       if (!hasOff && wk.end - wk.start >= 3 && Object.keys(row).length)
         warns.push(`${e.name} fica sem folga na semana de ${wk.start} a ${wk.end}.`);
     });
+    // warnings: fora da disponibilidade
+    const outDays = [];
+    for (let d = 1; d <= dim; d++) { const sh = row[d] ? shiftById(row[d]) : null; if (sh && !sh.special && !permitted(e, sh)) outDays.push(d); }
+    if (outDays.length) warns.push(`${e.name} está em turno fora da disponibilidade (${availText(e)}) nos dias ${outDays.join(', ')}.`);
     // warnings: streak > 6
     let streak = 0, best = 0;
     for (let d = 1; d <= dim; d++) {
@@ -268,7 +326,7 @@ function renderSummary() {
 
     return `<div class="card person-card">
       <div class="avatar">${esc(e.name[0] || '?').toUpperCase()}</div>
-      <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(e.role)}</div>
+      <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(rolesText(e))}</div>
         <div class="sum-stats">
           <span class="stat">${worked} dias</span>
           <span class="stat">${folgas} folgas</span>
@@ -287,6 +345,20 @@ function renderSummary() {
     }
     const anySet = state.employees.some(e => (sched[e.id] || {})[d]);
     if (anySet && on === 0) warns.push(`Dia ${d}: ninguém trabalha, todo mundo de folga.`);
+  }
+
+  // coverage by role
+  for (const role of COVER_ROLES) {
+    const holes = [];
+    for (let d = 1; d <= dim; d++) {
+      const anySet = state.employees.some(e => (sched[e.id] || {})[d]);
+      if (!anySet) continue;
+      const people = state.employees.filter(e => e.roles.includes(role));
+      if (!people.length) break;
+      const on = people.some(e => { const sid = (sched[e.id] || {})[d]; return sid && sid !== 'folga' && sid !== 'ferias'; });
+      if (!on) holes.push(d);
+    }
+    if (holes.length) warns.push(`Sem ${role} nos dias ${holes.join(', ')}.`);
   }
 
   $('#summaryList').innerHTML = cards || '<div class="card"><div class="card-info"><div class="t1">Sem equipe ainda</div></div></div>';
@@ -323,23 +395,33 @@ function runGen() {
   const n = Math.max(1, state.employees.length);
   const out = {};
 
+  // posição dentro do grupo da mesma função principal (escalona as folgas)
+  const groupIdx = {}, seen = {};
+  state.employees.forEach(e => {
+    const k = e.roles[0] || 'Geral';
+    groupIdx[e.id] = seen[k] = (seen[k] || 0) + 1;
+    groupIdx[e.id]--;
+  });
+  const skipped = [];
   state.employees.forEach((e, i) => {
+    const gi = groupIdx[e.id];
     const map = overwrite ? {} : { ...(old[e.id] || {}) };
+    let pool = shiftIds.map(id => state.shifts.find(s => s.id === id)).filter(s => s && okShift(e, s));
+    if (!pool.length) pool = state.shifts.filter(s => okShift(e, s));
+    if (!pool.length) { skipped.push(e.name); out[e.id] = map; return; }
     weeks.forEach((wk, wi) => {
       const need = genPattern === '5x2' ? 2 : 1;
       const days = [];
       for (let d = wk.start; d <= wk.end; d++) days.push(d);
-      // choose folga weekdays
-      let off1 = (i + wi) % 7;
-      if (sundayRot && (wi + i) % Math.max(2, Math.ceil(n / 2)) === 0) off1 = 0;
+      let off1 = (gi + wi + (i % 2)) % 7;
+      if (sundayRot && (wi + gi) % Math.max(2, Math.ceil(n / 4)) === 0) off1 = 0;
       const offs = [off1];
       if (need === 2) offs.push((off1 + 3) % 7);
-      // assign
       days.forEach(d => {
-        if (!overwrite && map[d]) return; // keep manual edits
+        if (!overwrite && map[d]) return;
         const wd = weekday(y, m, d);
         if (offs.includes(wd) && offs.length <= days.length) map[d] = 'folga';
-        else map[d] = shiftIds[(i + wi) % shiftIds.length];
+        else map[d] = pool[(gi + wi) % pool.length].id;
       });
     });
     out[e.id] = map;
@@ -349,7 +431,7 @@ function runGen() {
   save();
   $('#genBackdrop').hidden = true;
   renderMonth();
-  toast('Escala gerada. Ajuste o que quiser, dia a dia.');
+  toast(skipped.length ? 'Sem turno compatível para: ' + skipped.join(', ') : 'Escala gerada. Ajuste o que quiser, dia a dia.');
 }
 
 /* ---------- copy / print ---------- */
@@ -394,7 +476,7 @@ function printSchedule() {
   for (let d = 1; d <= dim; d++) html += `<th>${DLET[weekday(y, m, d)]}<br>${d}</th>`;
   html += '</tr></thead><tbody>';
   for (const e of state.employees) {
-    html += `<tr><td class="l">${esc(e.name)}<br><small>${esc(e.role)}</small></td>`;
+    html += `<tr><td class="l">${esc(e.name)}<br><small>${esc(rolesText(e))}</small></td>`;
     for (let d = 1; d <= dim; d++) {
       const sid = (sched[e.id] || {})[d];
       const sh = sid ? shiftById(sid) : null;
@@ -494,24 +576,31 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#sheetBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeSheet(); });
 
   // equipe
-  $('#empRole').addEventListener('change', ev => {
-    $('#customRoleRow').hidden = ev.target.value !== '__custom';
-  });
   $('#empForm').addEventListener('submit', ev => {
     ev.preventDefault();
     const name = $('#empName').value.trim();
     if (!name) return;
-    let role = $('#empRole').value;
-    if (role === '__custom') {
-      role = $('#empRoleCustom').value.trim() || 'Geral';
-      $('#empRoleCustom').value = '';
+    const roles = $$('#empRoles input:checked').map(i => i.value);
+    const cr = $('#empRoleCustom').value.trim();
+    if (cr) roles.push(cr);
+    const pv = $('#empPeriod').value;
+    const periods = pv ? pv.split(',') : [];
+    const extra = [];
+    if ($('#empExtra').checked && pv === 'tarde') extra.push('manha');
+    if ($('#empExtra').checked && pv === 'manha') extra.push('tarde');
+    if (editingEmp) {
+      const e = state.employees.find(x => x.id === editingEmp);
+      if (e) { e.name = name; e.roles = roles; e.periods = periods; e.extra = extra; }
+      toast(name + ' atualizado(a).');
+    } else {
+      state.employees.push({ id: uid(), name, roles, periods, extra, note: '' });
+      toast(name + ' entrou para a equipe.');
     }
-    state.employees.push({ id: uid(), name, role });
     save();
-    $('#empName').value = '';
-    renderRoles(); renderTeam(); renderGrid(); renderSummary();
-    toast(name + ' entrou para a equipe.');
+    resetEmpForm();
+    renderTeam(); renderGrid(); renderSummary();
   });
+  $('#empCancel').addEventListener('click', resetEmpForm);
   $('#empList').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-act]');
     if (!btn) return;
@@ -525,12 +614,14 @@ document.addEventListener('DOMContentLoaded', () => {
       save(); renderRoles(); renderTeam(); renderGrid(); renderSummary();
       toast(e.name + ' saiu da equipe.');
     } else if (btn.dataset.act === 'edit-emp') {
-      const name = prompt('Nome:', e.name);
-      if (name === null) return;
-      const role = prompt('Função:', e.role);
-      e.name = name.trim() || e.name;
-      if (role !== null) e.role = role.trim() || e.role;
-      save(); renderRoles(); renderTeam(); renderGrid(); renderSummary();
+      editingEmp = id;
+      renderRoles();
+      $('#empName').value = e.name;
+      $('#empPeriod').value = e.periods.join(',');
+      $('#empExtra').checked = !!(e.extra && e.extra.length);
+      $('#empSubmit').textContent = 'Salvar alterações';
+      $('#empCancel').hidden = false;
+      $('#empForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   });
 
@@ -549,6 +640,7 @@ document.addEventListener('DOMContentLoaded', () => {
     state.shifts.push({
       id: uid(), name, short,
       start: $('#shiftStart').value, end: $('#shiftEnd').value,
+      pause: Number($('#shiftPause').value) || 0, period: $('#shiftPeriod').value,
       color: pickedColor, text: textOn(pickedColor),
     });
     save();
