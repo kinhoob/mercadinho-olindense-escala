@@ -144,7 +144,60 @@ function load() {
   try { const s = JSON.parse(localStorage.getItem(LS_KEY)); return s && s.employees ? s : null; }
   catch (e) { return null; }
 }
-function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+const AUTH_KEY = 'escalaOlindense.auth';
+/* ---- cópia redundante em IndexedDB: se o navegador apagar o localStorage, restaura estado e login ---- */
+const IDB_NAME = 'escalaOlindense.store';
+let idbReady = false;
+function idbOpen() {
+  return new Promise((res, rej) => {
+    try {
+      const rq = indexedDB.open(IDB_NAME, 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+      rq.onsuccess = () => res(rq.result);
+      rq.onerror = () => rej(rq.error);
+    } catch (e) { rej(e); }
+  });
+}
+function idbSet(key, val) {
+  return idbOpen().then(db => new Promise(res => {
+    const tx = db.transaction('kv', 'readwrite');
+    if (val === null) tx.objectStore('kv').delete(key); else tx.objectStore('kv').put(val, key);
+    tx.oncomplete = () => res(); tx.onerror = () => res();
+  })).catch(() => {});
+}
+function idbGet(key) {
+  return idbOpen().then(db => new Promise(res => {
+    const rq = db.transaction('kv').objectStore('kv').get(key);
+    rq.onsuccess = () => res(rq.result === undefined ? null : rq.result); rq.onerror = () => res(null);
+  })).catch(() => null);
+}
+function mirrorState() {
+  if (!idbReady) return;
+  const s = localStorage.getItem(LS_KEY);
+  if (s) idbSet('state', s);
+  const au = localStorage.getItem(AUTH_KEY);
+  if (au) idbSet('auth', au);
+}
+function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); mirrorState(); }
+async function restoreFromMirror() {
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  let reload = false;
+  if (!localStorage.getItem(LS_KEY)) {
+    const s = await idbGet('state');
+    if (s) { try { localStorage.setItem(LS_KEY, s); reload = true; } catch (e) {} }
+  }
+  if (localStorage.getItem(AUTH_KEY) !== '1') {
+    const au = await idbGet('auth');
+    if (au === '1') { try { localStorage.setItem(AUTH_KEY, '1'); reload = true; } catch (e) {} }
+  }
+  if (reload) { location.reload(); return; }
+  idbReady = true; mirrorState();
+}
+const restoreP = restoreFromMirror();
+function logout() {
+  localStorage.removeItem(AUTH_KEY);
+  idbSet('auth', null).then(() => location.reload());
+}
 
 let state = load() || seedState();
 state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; if (e.pause === undefined) e.pause = null; if (!e.fixedOff) e.fixedOff = []; });
@@ -210,10 +263,9 @@ if (state.rev < 9) {
   state.holidays = state.holidays || {};
   state.rev = 9; save();
 }
-/* migração: zerar a escala e o histórico (apresentação da loja; equipe, turnos, cobertura e feriados ficam) */
+/* (rev 10: antes zerava a escala; agora não mexe em nada) */
 if (state.rev < 10) {
-  state.schedule = {};
-  state.history = [];
+  /* sem apagar nada: a escala e o histórico do usuário nunca são zerados por atualização (só pelo botão Limpar) */
   state.rev = 10; save();
 }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
@@ -1183,7 +1235,6 @@ if ('serviceWorker' in navigator) {
 
 /* ---------- login ---------- */
 const LOGIN_HASH = 'fd934215ec5e4474802d320d3ae3abfd83b9da0023c14cb6c25f73010b3f4de7'; // sha256('usuario:senha')
-const AUTH_KEY = 'escalaOlindense.auth';
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -1197,7 +1248,7 @@ function setupLogin(onOk) {
     const p = $('#loginPass').value;
     const h = await sha256Hex(u + ':' + p);
     if (h === LOGIN_HASH) {
-      localStorage.setItem(AUTH_KEY, '1');
+      localStorage.setItem(AUTH_KEY, '1'); mirrorState();
       $('#loginGate').hidden = true;
       onOk();
     } else {
@@ -1225,8 +1276,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // portão de login: a equipe abre os links compartilhados sem senha (branch acima);
   // quem edita a escala entra com usuário e senha
-  if (localStorage.getItem(AUTH_KEY) === '1') initApp();
-  else setupLogin(initApp);
+  restoreP.then(() => {
+    if (!idbReady) return; // recarregando com dados restaurados
+    if (localStorage.getItem(AUTH_KEY) === '1') initApp();
+    else setupLogin(initApp);
+  });
 });
 
 function initApp() {
@@ -1423,6 +1477,7 @@ function initApp() {
 
   // backup
   $('#backupBtn').addEventListener('click', exportBackup);
+  $('#logoutBtn').addEventListener('click', () => { if (confirm('Sair? Vai pedir a senha de novo neste aparelho. A escala e os dados continuam salvos.')) logout(); });
   $('#restoreBtn').addEventListener('click', () => $('#importFile').click());
   $('#importFile').addEventListener('change', ev => {
     if (ev.target.files && ev.target.files[0]) importBackupFile(ev.target.files[0]);
