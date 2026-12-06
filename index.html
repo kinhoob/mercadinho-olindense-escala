@@ -94,6 +94,8 @@
 
     <div class="actions">
       <button class="btn btn-red" id="genBtn">✦ Gerar escala</button>
+      <button class="btn btn-ghost" id="regenBtn">↻ Outra opção</button>
+      <button class="btn btn-ghost" id="histBtn">Histórico</button>
       <button class="btn btn-ghost" id="copyBtn">Copiar</button>
       <button class="btn btn-ghost" id="printBtn">Imprimir</button>
     </div>
@@ -194,6 +196,18 @@
       <label class="check-line"><input type="checkbox" id="genOverwrite"> Substituir a escala atual deste mês</label>
       <button class="btn btn-red btn-block" id="genRun">Gerar agora</button>
       <button class="btn btn-ghost btn-block" id="genCancel">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL (histórico) -->
+<div class="sheet-backdrop" id="histBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" style="max-height:85vh;overflow:auto">
+    <div class="sheet-handle"></div>
+    <h3>Histórico de escalas</h3>
+    <div class="gen-body">
+      <div id="histList"></div>
+      <button class="btn btn-ghost btn-block" id="histClose">Fechar</button>
     </div>
   </div>
 </div>
