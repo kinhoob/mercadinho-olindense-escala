@@ -67,6 +67,7 @@ function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 
 let state = load() || seedState();
 state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; if (e.pause === undefined) e.pause = null; if (!e.fixedOff) e.fixedOff = []; });
+if (!Array.isArray(state.history)) state.history = [];
 
 /* migração: Maurício (abre e fecha; viaja no 1º e 3º domingo) */
 if ((state.rev || 0) < 2) {
@@ -96,12 +97,15 @@ if (state.rev < 4) {
   set('Ana Laurindo', { pause: 180, periods: ['integral'], note: 'Vem de manhã, almoço longo (3h) e sai no fechamento' });
   state.rev = 4; save();
 }
+/* migração: histórico de escalas geradas */
+/* (rev 6 aplicado depois da rev 5, abaixo) */
 /* migração: Gabi folga fixa sábado e domingo */
 if (state.rev < 5) {
   const g = state.employees.find(x => x.name === 'Gabi');
   if (g) { g.fixedOff = [6, 0]; if (!/Folga fixa/.test(g.note || '')) g.note = (g.note ? g.note + '. ' : '') + 'Folga fixa sábado e domingo'; }
   state.rev = 5; save();
 }
+if (state.rev < 6) { state.history = state.history || []; state.rev = 6; save(); }
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
@@ -439,25 +443,40 @@ function openGen() {
   $('#genOverwrite').parentElement.style.display = existing ? 'flex' : 'none';
   $('#genBackdrop').hidden = false;
 }
-function runGen() {
-  const shiftIds = $$('#genShifts input:checked').map(i => i.value);
+function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+let lastGen = null;
+function runGen(again) {
+  const redo = again === true && lastGen;
+  const shiftIds = redo ? lastGen.shiftIds : $$('#genShifts input:checked').map(i => i.value);
   if (!shiftIds.length) { toast('Escolha pelo menos um turno.'); return; }
   const { y, m } = monthParts();
   const dim = daysInMonth(y, m);
   const weeks = weeksOfMonth(y, m);
-  const sundayRot = $('#genSunday').checked;
-  const overwrite = $('#genOverwrite').checked;
+  const sundayRot = redo ? lastGen.sundayRot : $('#genSunday').checked;
+  const overwrite = redo ? true : $('#genOverwrite').checked;
+  if (redo) genPattern = lastGen.pattern;
+  lastGen = { shiftIds, sundayRot, pattern: genPattern };
+  const seed = Math.floor(Math.random() * 1e9);
+  const rnd = mulberry(seed);
+  const gShift = Math.floor(rnd() * 7);
+  const prev = state.schedule[state.month];
+  if (prev && Object.keys(prev).length) {
+    const h = state.history.filter(x => x.month === state.month).pop();
+    if (!h || JSON.stringify(h.schedule) !== JSON.stringify(prev)) pushHistory('Antes de gerar de novo (com seus ajustes)', prev);
+  }
   const old = state.schedule[state.month] || {};
   const n = Math.max(1, state.employees.length);
   const out = {};
 
   // posição dentro do grupo da mesma função principal (escalona as folgas)
-  const groupIdx = {}, seen = {};
-  state.employees.forEach(e => {
-    const k = e.roles[0] || 'Geral';
-    groupIdx[e.id] = seen[k] = (seen[k] || 0) + 1;
-    groupIdx[e.id]--;
+  const groupIdx = {}, groups = {};
+  state.employees.forEach(e => { const k = e.roles[0] || 'Geral'; (groups[k] = groups[k] || []).push(e.id); });
+  Object.values(groups).forEach(ids => {
+    for (let k = ids.length - 1; k > 0; k--) { const j = Math.floor(rnd() * (k + 1)); [ids[k], ids[j]] = [ids[j], ids[k]]; }
+    ids.forEach((id, pos) => { groupIdx[id] = pos; });
   });
+  const poolOff = {};
+  state.employees.forEach(e => { poolOff[e.id] = Math.floor(rnd() * 8); });
   const skipped = [];
   state.employees.forEach((e, i) => {
     const gi = groupIdx[e.id];
@@ -469,7 +488,7 @@ function runGen() {
       const need = genPattern === '5x2' ? 2 : 1;
       const days = [];
       for (let d = wk.start; d <= wk.end; d++) days.push(d);
-      let off1 = (gi + wi + (i % 2)) % 7;
+      let off1 = (gi + wi + (i % 2) + gShift) % 7;
       if (sundayRot && (wi + gi) % Math.max(2, Math.ceil(n / 4)) === 0) off1 = 0;
       const fo = e.fixedOff || [];
       const offs = fo.length >= need ? [] : [off1];
@@ -478,7 +497,7 @@ function runGen() {
         if (!overwrite && map[d]) return;
         const wd = weekday(y, m, d);
         if (fo.includes(wd) || (offs.includes(wd) && offs.length <= days.length)) map[d] = 'folga';
-        else map[d] = pool[(gi + wi) % pool.length].id;
+        else map[d] = pool[(poolOff[e.id] + wi) % pool.length].id;
       });
     });
     if (e.travel) {
@@ -496,10 +515,58 @@ function runGen() {
   });
 
   state.schedule[state.month] = out;
+  pushHistory('Escala gerada', out);
   save();
   $('#genBackdrop').hidden = true;
   renderMonth();
   toast(skipped.length ? 'Sem turno compatível para: ' + skipped.join(', ') : 'Escala gerada. Ajuste o que quiser, dia a dia.');
+}
+
+/* ---------- histórico ---------- */
+function pushHistory(label, sched) {
+  const snap = JSON.parse(JSON.stringify(sched));
+  const sameMonth = state.history.filter(x => x.month === state.month).length;
+  state.history.push({ id: uid(), ts: Date.now(), month: state.month, label: label, n: sameMonth + 1, schedule: snap });
+  if (state.history.length > 150) state.history.splice(0, state.history.length - 150);
+}
+function fmtTs(ts) {
+  const d = new Date(ts), p = n => String(n).padStart(2, '0');
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + 'h' + p(d.getMinutes());
+}
+function monthLabel(mk) { const [y, m] = mk.split('-').map(Number); return MESES[m - 1] + ' de ' + y; }
+function openHistory() {
+  const items = state.history.slice().reverse();
+  $('#histList').innerHTML = items.length ? items.map(h => {
+    const cur = JSON.stringify(state.schedule[h.month] || {}) === JSON.stringify(h.schedule);
+    return `<div class="hist-item" style="border:1px solid #e3d6bb;border-radius:12px;padding:10px 12px;margin-bottom:8px">
+      <strong>${esc(monthLabel(h.month))} · opção ${h.n}</strong>${cur ? ' <small>(a que está na tela)</small>' : ''}<br>
+      <small>${esc(h.label)} · ${fmtTs(h.ts)}</small>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn btn-red" data-hrestore="${h.id}">Abrir esta</button>
+        <button class="btn btn-ghost" data-hdel="${h.id}">Apagar</button>
+      </div></div>`;
+  }).join('') : '<p class="gen-label">Nenhuma escala gerada ainda. Cada vez que você usar "Gerar escala" ela fica guardada aqui.</p>';
+  $('#histBackdrop').hidden = false;
+}
+function histClick(ev) {
+  const r = ev.target.closest('[data-hrestore]'), d = ev.target.closest('[data-hdel]');
+  if (r) {
+    const h = state.history.find(x => x.id === r.dataset.hrestore);
+    if (!h) return;
+    const prev = state.schedule[h.month];
+    if (prev && Object.keys(prev).length && JSON.stringify(prev) !== JSON.stringify(h.schedule)) {
+      const last = state.history.filter(x => x.month === h.month && JSON.stringify(x.schedule) === JSON.stringify(prev)).length;
+      if (!last) { const keep = state.month; state.month = h.month; pushHistory('Antes de abrir outra opção (com seus ajustes)', prev); state.month = keep; }
+    }
+    state.schedule[h.month] = JSON.parse(JSON.stringify(h.schedule));
+    state.month = h.month; save();
+    $('#histBackdrop').hidden = true; renderMonth(); switchView('escala');
+    toast('Escala de ' + monthLabel(h.month) + ' (opção ' + h.n + ') aberta.');
+  } else if (d) {
+    if (!confirm('Apagar esta escala do histórico?')) return;
+    state.history = state.history.filter(x => x.id !== d.dataset.hdel);
+    save(); openHistory();
+  }
 }
 
 /* ---------- copy / print ---------- */
@@ -755,7 +822,15 @@ document.addEventListener('DOMContentLoaded', () => {
     genPattern = b.dataset.v;
     $$('#genPattern .seg-btn').forEach(x => x.classList.toggle('active', x === b));
   });
-  $('#genRun').addEventListener('click', runGen);
+  $('#genRun').addEventListener('click', () => runGen());
+  $('#regenBtn').addEventListener('click', () => {
+    if (!lastGen) { openGen(); return; }
+    runGen(true);
+  });
+  $('#histBtn').addEventListener('click', openHistory);
+  $('#histList').addEventListener('click', histClick);
+  $('#histClose').addEventListener('click', () => { $('#histBackdrop').hidden = true; });
+  $('#histBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
   $('#genCancel').addEventListener('click', () => { $('#genBackdrop').hidden = true; });
   $('#genBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
 
