@@ -1,4 +1,4 @@
-const CACHE = 'escala-olindense-v2';
+const CACHE = 'escala-olindense-v3';
 const CORE = [
   './',
   './index.html',
@@ -44,3 +44,4 @@ self.addEventListener('fetch', e => {
     }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
   );
 });
+
