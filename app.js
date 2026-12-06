@@ -20,9 +20,9 @@ const SWATCH_COLORS = ['#FFC55B', '#F0A93B', '#E4572E', '#B5101A', '#7A0A10', '#
 
 /* ---------- equipe real (periods: vazio = qualquer turno) ---------- */
 const TEAM = [
-  ['Ana Laurindo',  ['Seção', 'Embalagem'], []],
+  ['Ana Laurindo',  ['Seção', 'Embalagem'], ['integral'], [], 'Vem de manhã, almoço longo (3h) e sai no fechamento', null, 180],
   ['Ana Etelvino',  ['Caixa', 'Gerente', 'Embalagem'], []],
-  ['Paula',         ['Gerente', 'Embalagem'], ['integral'], [], 'Vem de manhã e sai no fechamento da loja'],
+  ['Paula',         ['Gerente', 'Embalagem'], ['integral'], [], 'Vem de manhã e sai no fechamento da loja. Almoço de 2h40', null, 160],
   ['Gabi',          ['Gerente', 'Embalagem', 'Caixa'], ['manha'], [], 'Só de manhã, vai embora às 13h'],
   ['Maria da Luz',  ['Caixa'], ['integral'], [], 'Chega na abertura e sai no fechamento'],
   ['Luciano',       ['Caixa', 'Embalagem'], ['tarde'], ['manha'], 'Chega à tarde; às vezes de manhã, substituindo a Maria da Luz'],
@@ -40,18 +40,18 @@ const TEAM = [
   ['Rogério',       ['Seção', 'Salão', 'Conferente'], []],
   ['Luan',          ['Frios e verduras', 'Seção', 'Salão', 'CEASA'], [], [], 'CEASA de vez em quando'],
   ['Marcos',        ['Açougue'], []],
-  ['Ninha',         ['Embalagem'], ['integral'], [], 'Só embala. Vem de manhã, almoço longo, sai no fechamento'],
+  ['Ninha',         ['Embalagem'], ['integral'], [], 'Só embala. Vem de manhã, almoço longo (3h), sai no fechamento', null, 180],
 ];
 
 /* ---------- state ---------- */
 function seedState() {
   const now = new Date();
   return {
-    employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '', travel: t[5] || null })),
+    employees: TEAM.map(t => ({ id: uid(), name: t[0], roles: t[1], periods: t[2], extra: t[3] || [], note: t[4] || '', travel: t[5] || null, pause: t[6] != null ? t[6] : null })),
     shifts: [
       { id: uid(), name: 'Manhã',    short: 'M', start: '07:20', end: '13:00', pause: 0,   period: 'manha',    color: '#FFC55B', text: '#5C060B' },
       { id: uid(), name: 'Tarde',    short: 'T', start: '13:00', end: '20:00', pause: 0,   period: 'tarde',    color: '#E4572E', text: '#FFFFFF' },
-      { id: uid(), name: 'Dia todo', short: 'D', start: '07:20', end: '20:00', pause: 120, period: 'integral', color: '#B5101A', text: '#FFFFFF' },
+      { id: uid(), name: 'Dia todo', short: 'D', start: '07:20', end: '20:00', pause: 90,  period: 'integral', color: '#B5101A', text: '#FFFFFF' },
     ],
     schedule: {},
     month: monthKey(now.getFullYear(), now.getMonth() + 1),
@@ -66,7 +66,7 @@ function load() {
 function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 
 let state = load() || seedState();
-state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; });
+state.employees.forEach(e => { if (!e.roles) e.roles = e.role ? [e.role] : []; if (!e.periods) e.periods = []; if (!e.extra) e.extra = []; if (e.pause === undefined) e.pause = null; });
 
 /* migração: Maurício (abre e fecha; viaja no 1º e 3º domingo) */
 if ((state.rev || 0) < 2) {
@@ -87,6 +87,15 @@ if (state.rev < 3) {
   });
   state.rev = 3; save();
 }
+/* migração: almoço por pessoa (geral 1h a 2h; Dia todo usa 1h30 por padrão) */
+if (state.rev < 4) {
+  state.shifts.forEach(sh => { if (sh.name === 'Dia todo' && sh.pause === 120) sh.pause = 90; });
+  const set = (n, o) => { const e = state.employees.find(x => x.name === n); if (e) Object.assign(e, o); };
+  set('Ninha', { pause: 180 });
+  set('Paula', { pause: 160 });
+  set('Ana Laurindo', { pause: 180, periods: ['integral'], note: 'Vem de manhã, almoço longo (3h) e sai no fechamento' });
+  state.rev = 4; save();
+}
 // dias de folga forçados por viagem neste mês (inclui o que vem do fim do mês anterior)
 function travelPlan(e, y, m) {
   const t = e.travel; const res = { work: [], off: [] };
@@ -106,6 +115,7 @@ function travelPlan(e, y, m) {
   }
   return res;
 }
+function fmtPause(m) { const h = Math.floor(m / 60), r = m % 60; return h + 'h' + (r ? String(r).padStart(2, '0') : ''); }
 function rolesText(e) { return e.roles.join(' • ') || 'Geral'; }
 function periodOf(sh) {
   if (sh.period) return sh.period;
@@ -131,12 +141,13 @@ function monthParts() { const [y, m] = state.month.split('-').map(Number); retur
 function daysInMonth(y, m) { return new Date(y, m, 0).getDate(); }
 function weekday(y, m, d) { return new Date(y, m - 1, d).getDay(); }
 function fmtHour(t) { return t.replace(':', 'h').replace(/h00$/, 'h'); }
-function hoursOf(sh) {
+function hoursOf(sh, e) {
   const [h1, m1] = sh.start.split(':').map(Number);
   const [h2, m2] = sh.end.split(':').map(Number);
   let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
   if (mins <= 0) mins += 24 * 60;
-  return Math.max(0, mins - (sh.pause || 0)) / 60;
+  const p = (sh.pause && e && e.pause != null) ? e.pause : (sh.pause || 0);
+  return Math.max(0, mins - p) / 60;
 }
 function monthSched() { return state.schedule[state.month] || {}; }
 function weeksOfMonth(y, m) {
@@ -230,7 +241,7 @@ function openSheet(empId, day) {
   for (const s of allShiftTypes()) {
     const off = !s.special && !permitted(e, s);
     const sub0 = s.special ? (s.id === 'folga' ? 'dia de descanso' : 'período de férias')
-                          : `${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h`;
+                          : `${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s, e)}h`;
     const sub = off ? sub0 + ' • fora da disponibilidade' : sub0;
     html += `<button class="opt" data-sid="${s.id}">
       <span class="dot" style="background:${s.color};color:${s.text}">${esc(s.short)}</span>
@@ -262,7 +273,7 @@ function renderTeam() {
     return `<div class="card person-card">
       <div class="avatar">${esc(e.name[0] || '?').toUpperCase()}</div>
       <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(rolesText(e))}</div>
-      <div class="t2">Disponível: ${esc(availText(e))} • ${worked} dias neste mês</div>${e.note ? `<div class="t2 enote">${esc(e.note)}</div>` : ''}</div>
+      <div class="t2">Disponível: ${esc(availText(e))}${e.pause != null ? ' • almoço ' + esc(fmtPause(e.pause)) : ''} • ${worked} dias neste mês</div>${e.note ? `<div class="t2 enote">${esc(e.note)}</div>` : ''}</div>
       <div class="card-actions">
         <button class="mini-btn" data-act="edit-emp" data-id="${e.id}">Editar</button>
         <button class="mini-btn danger" data-act="del-emp" data-id="${e.id}">✕</button>
@@ -275,6 +286,7 @@ function resetEmpForm() {
   $('#empRoleCustom').value = '';
   $('#empPeriod').value = '';
   $('#empExtra').checked = false;
+  $('#empPause').value = '';
   $('#empSubmit').textContent = 'Adicionar à equipe';
   $('#empCancel').hidden = true;
   renderRoles();
@@ -296,7 +308,7 @@ function renderShifts() {
   let html = state.shifts.map(s => `<div class="card shift-card">
       <div class="shift-dot" style="background:${s.color};color:${s.text}">${esc(s.short)}</div>
       <div class="card-info"><div class="t1">${esc(s.name)}</div>
-      <div class="t2">${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h por dia${s.pause ? ' (pausa ' + s.pause / 60 + 'h)' : ''} • ${PERIODS[periodOf(s)].toLowerCase()}</div></div>
+      <div class="t2">${fmtHour(s.start)} às ${fmtHour(s.end)} • ${hoursOf(s)}h por dia${s.pause ? ' (pausa padrão ' + fmtPause(s.pause) + ')' : ''} • ${PERIODS[periodOf(s)].toLowerCase()}</div></div>
       <div class="card-actions">
         <button class="mini-btn" data-act="edit-shift" data-id="${s.id}">Editar</button>
         <button class="mini-btn danger" data-act="del-shift" data-id="${s.id}">✕</button>
@@ -330,7 +342,7 @@ function renderSummary() {
       else if (sid === 'ferias') ferias++;
       else {
         const sh = shiftById(sid);
-        if (sh) { worked++; hours += hoursOf(sh); workDays.push(d); if (weekday(y, m, d) === 0) sunWork++; }
+        if (sh) { worked++; hours += hoursOf(sh, e); workDays.push(d); if (weekday(y, m, d) === 0) sunWork++; }
       }
     }
     // warnings: week without folga
@@ -357,7 +369,7 @@ function renderSummary() {
       let h = 0;
       for (let d = wk.start; d <= wk.end; d++) {
         const sid = row[d];
-        if (sid && sid !== 'folga' && sid !== 'ferias') { const sh = shiftById(sid); if (sh) h += hoursOf(sh); }
+        if (sid && sid !== 'folga' && sid !== 'ferias') { const sh = shiftById(sid); if (sh) h += hoursOf(sh, e); }
       }
       if (h > 44) warns.push(`${e.name} passa de 44h na semana de ${wk.start} a ${wk.end} (${Math.round(h * 10) / 10}h).`);
     });
@@ -637,12 +649,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const extra = [];
     if ($('#empExtra').checked && pv === 'tarde') extra.push('manha');
     if ($('#empExtra').checked && pv === 'manha') extra.push('tarde');
+    const pr = $('#empPause').value.trim();
+    const pauseVal = pr === '' ? null : Math.max(0, Math.round(Number(pr)) || 0);
     if (editingEmp) {
       const e = state.employees.find(x => x.id === editingEmp);
-      if (e) { e.name = name; e.roles = roles; e.periods = periods; e.extra = extra; }
+      if (e) { e.name = name; e.roles = roles; e.periods = periods; e.extra = extra; e.pause = pauseVal; }
       toast(name + ' atualizado(a).');
     } else {
-      state.employees.push({ id: uid(), name, roles, periods, extra, note: '' });
+      state.employees.push({ id: uid(), name, roles, periods, extra, note: '', pause: pauseVal });
       toast(name + ' entrou para a equipe.');
     }
     save();
@@ -667,6 +681,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderRoles();
       $('#empName').value = e.name;
       $('#empPeriod').value = e.periods.join(',');
+      $('#empPause').value = e.pause != null ? e.pause : '';
       $('#empExtra').checked = !!(e.extra && e.extra.length);
       $('#empSubmit').textContent = 'Salvar alterações';
       $('#empCancel').hidden = false;
@@ -745,3 +760,4 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#iosOk').addEventListener('click', () => { $('#iosBackdrop').hidden = true; });
   $('#iosBackdrop').addEventListener('click', ev => { if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true; });
 });
+
