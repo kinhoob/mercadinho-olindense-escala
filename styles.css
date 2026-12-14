@@ -338,3 +338,8 @@ input:focus,select:focus{border-color:var(--red);background:#fff}
   #printArea td.l,#printArea th.l{text-align:left;min-width:90px}
   #printArea .plegend{margin-top:8px;font-size:10px}
 }
+
+/* Funcionamento por feriado */
+.hol-item{border:1px solid #e3d6bb;border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.hol-label{display:block;color:#5C060B;font-size:13px;font-weight:700;margin:8px 0 4px}
+#holidayBackdrop select{display:block;width:100%;margin-bottom:9px;padding:9px 10px;font-size:16px;border:1px solid #bdab87;border-radius:9px;color:#2B0A0C;background:#fff}
