@@ -1,9 +1,9 @@
-const CACHE = 'escala-olindense-v12';
+const CACHE = 'escala-olindense-v13';
 const CORE = [
   './',
   './index.html',
   './styles.css?v=12',
-  './app.js?v=12',
+  './app.js?v=13',
   './manifest.webmanifest',
   './icons/icon.svg',
 ];

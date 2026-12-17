@@ -22,6 +22,9 @@
 .rchip span{display:inline-block;padding:8px 13px;border-radius:999px;border:2px solid #B5101A;font-weight:700;font-size:14px;color:#7A0A10;background:#fff}
 .rchip input:checked+span{background:#B5101A;color:#FFC55B}
 #empForm select,#empForm input[type=text],#shiftForm select{width:100%;margin-bottom:10px}
+.emp-rest{border:0;padding:0;margin:8px 0 12px;min-width:0}
+.emp-rest .hint{margin:4px 0 8px}
+#empFixedOff .rchip input:focus-visible+span{outline:2px solid #7A0A10;outline-offset:2px}
 .enote{font-style:italic;opacity:.8}
 .cover-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid #e3d6bb;border-radius:12px;margin-bottom:8px;font-size:14px;font-weight:600;color:#5C060B}
 .escala thead th.holiday{background:#3D9B6C;color:#fff}
@@ -166,6 +169,17 @@
       <p class="gen-label">Almoço desta pessoa em minutos (só no turno Dia todo; vazio = pausa padrão do turno)</p>
       <input type="number" id="empPause" placeholder="Ex.: 60, 90, 120, 160, 180" min="0" max="300" step="5" inputmode="numeric">
       <label class="check-line"><input type="checkbox" id="empExtra"> Às vezes cobre o outro período (manual, o gerador não usa)</label>
+      <label class="gen-label" for="empSundayRule">Regra de domingos</label>
+      <select id="empSundayRule">
+        <option value="">Não definida (até 2 provisoriamente)</option>
+        <option value="three">Homem: 3 domingos no mês</option>
+        <option value="two">Mulher: 2 domingos no mês</option>
+      </select>
+      <fieldset class="emp-rest" aria-describedby="empFixedHint">
+        <legend class="gen-label">Folga fixa</legend>
+        <p class="hint" id="empFixedHint">Marque o dia fixo. Se ainda não estiver definido, deixe em branco. Para casos com mais de um dia fixo, marque todos.</p>
+        <div class="rchips" id="empFixedOff"></div>
+      </fieldset>
       <button class="btn btn-red btn-block" type="submit" id="empSubmit">Adicionar à equipe</button>
       <button class="btn btn-ghost btn-block" type="button" id="empCancel" hidden>Cancelar edição</button>
     </form>
@@ -242,13 +256,11 @@
     <h3>Gerar escala do mês</h3>
     <div class="gen-body">
       <p class="gen-label">Modelo de folgas</p>
-      <div class="seg" id="genPattern">
-        <button type="button" class="seg-btn active" data-v="5x2" aria-pressed="true">5x2 <small>2 folgas/sem</small></button>
-        <button type="button" class="seg-btn" data-v="6x1" aria-pressed="false">6x1 <small>1 folga/sem</small></button>
-      </div>
+      <p><strong>5x2:</strong> uma folga fixa e uma variável por semana.</p>
+      <p class="hint" style="margin:2px 0 12px">Sem dia fixo cadastrado, as duas folgas rodam provisoriamente.</p>
       <p class="gen-label">Turnos em rodízio</p>
       <div class="check-list" id="genShifts"></div>
-      <label class="check-line"><input type="checkbox" id="genSunday" checked> Folga no domingo em rodízio</label>
+      <p class="hint" style="margin:6px 0 12px">Domingos: 3 para homens e 2 para mulheres. O Resumo mostra quais vagas ficaram sem cobertura.</p>
       <label class="check-line"><input type="checkbox" id="genOverwrite"> Substituir a escala atual deste mês</label>
       <button class="btn btn-red btn-block" id="genRun">Gerar agora</button>
       <button class="btn btn-ghost btn-block" id="genCancel">Cancelar</button>
@@ -338,6 +350,6 @@
 <!-- PRINT AREA -->
 <div id="printArea" hidden></div>
 
-<script src="./app.js?v=12"></script>
+<script src="./app.js?v=13"></script>
 </body>
 </html>

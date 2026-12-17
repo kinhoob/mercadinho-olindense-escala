@@ -79,6 +79,7 @@ function defaultCoverage() {
 const SUNDAY_DEFAULT = { total: 10, roles: [
   { role: 'Caixa', min: 3 }, { role: 'Embalagem', min: 2 }, { role: 'Salão', min: 2 },
   { role: 'Açougue', min: 2 }, { role: 'Frios e verduras', min: 1 } ] };
+const SUN_PLURALS = { 'Caixa': 'caixas', 'Açougue': 'açougueiros', 'Frios e verduras': 'balcões de frios' };
 const SUN_LABEL = { 'Caixa': 'caixa', 'Embalagem': 'embalagem', 'Salão': 'salão', 'Açougue': 'açougueiro', 'Frios e verduras': 'balcão de frios' };
 function sunRules() { return state.sunday || SUNDAY_DEFAULT; }
 function isWork(sid) { return !!sid && sid !== 'folga' && sid !== 'ferias'; }
@@ -474,6 +475,17 @@ function closeSheet() { $('#sheetBackdrop').hidden = true; sheetCtx = null; }
 
 /* ---------- EQUIPE view ---------- */
 let editingEmp = null;
+const EMP_SUNDAY_RULES = { three: 3, two: 2 };
+function employeeSundayTarget(rule) {
+  return Object.prototype.hasOwnProperty.call(EMP_SUNDAY_RULES, rule) ? EMP_SUNDAY_RULES[rule] : null;
+}
+function renderEmployeeFixedOff(days = []) {
+  const off = new Set(days);
+  $('#empFixedOff').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(d => {
+    const day = DNAME[d];
+    return `<label class="rchip"><input type="checkbox" value="${d}" ${off.has(d) ? 'checked' : ''}><span>${day[0].toUpperCase() + day.slice(1)}</span></label>`;
+  }).join('');
+}
 function renderRoles() {
   const custom = [...new Set(state.employees.flatMap(e => e.roles))].filter(r => !ROLES.includes(r));
   const sel = editingEmp ? (state.employees.find(x => x.id === editingEmp) || { roles: [] }).roles : [];
@@ -490,10 +502,13 @@ function renderTeam() {
   }
   list.innerHTML = state.employees.map(e => {
     const worked = Object.keys(sched[e.id] || {}).filter(d => isWork(visibleSid(sched[e.id], y, m, Number(d)))).length;
+    const fixed = [1, 2, 3, 4, 5, 6, 0].filter(d => (e.fixedOff || []).includes(d)).map(d => DNAME[d]);
+    const target = employeeSundayTarget(e.sundayRule);
+    const rest = [fixed.length ? `Folga fixa: ${fixed.join(', ')}` : '', target === null ? '' : `Regra: ${target} domingos no mês`].filter(Boolean).join(' • ');
     return `<div class="card person-card">
       <div class="avatar">${esc(e.name[0] || '?').toUpperCase()}</div>
       <div class="card-info"><div class="t1">${esc(e.name)}</div><div class="t2">${esc(rolesText(e))}</div>
-      <div class="t2">Disponível: ${esc(availText(e))}${e.pause != null ? ' • almoço ' + esc(fmtPause(e.pause)) : ''} • ${worked} dias neste mês</div>${e.note ? `<div class="t2 enote">${esc(e.note)}</div>` : ''}</div>
+      <div class="t2">Disponível: ${esc(availText(e))}${e.pause != null ? ' • almoço ' + esc(fmtPause(e.pause)) : ''} • ${worked} dias neste mês</div>${rest ? `<div class="t2">${esc(rest)}</div>` : ''}${e.note ? `<div class="t2 enote">${esc(e.note)}</div>` : ''}</div>
       <div class="card-actions">
         <button class="mini-btn" data-act="edit-emp" data-id="${e.id}">Editar</button>
         <button class="mini-btn danger" data-act="del-emp" data-id="${e.id}">✕</button>
@@ -507,6 +522,8 @@ function resetEmpForm() {
   $('#empPeriod').value = '';
   $('#empExtra').checked = false;
   $('#empPause').value = '';
+  $('#empSundayRule').value = '';
+  renderEmployeeFixedOff();
   $('#empSubmit').textContent = 'Adicionar à equipe';
   $('#empCancel').hidden = true;
   renderRoles();
@@ -567,12 +584,26 @@ function renderSummary() {
         if (sh) { worked++; hours += hoursOf(sh, e, y, m, d); workDays.push(d); if (weekday(y, m, d) === 0) sunWork++; }
       }
     }
-    // warnings: week without folga
-    weeks.forEach((wk, i) => {
-      let hasOff = false;
-      for (let d = wk.start; d <= wk.end; d++) if (closedDays.has(d) || row[d] === 'folga' || row[d] === 'ferias') { hasOff = true; break; }
-      if (!hasOff && wk.end - wk.start >= 3 && Object.keys(row).length)
-        warns.push(`${e.name} fica sem folga na semana de ${wk.start} a ${wk.end}.`);
+    const fixed = new Set(e.fixedOff || []);
+    const target = employeeSundayTarget(e.sundayRule);
+    const travel = travelPlan(e, y, m);
+    const openSundays = sundays.filter(d => !closedDays.has(d));
+    const workedFixed = workDays.filter(d => fixed.has(weekday(y, m, d)));
+    if (workedFixed.length) warns.push(`${e.name} está em dia de folga fixa em ${workedFixed.join(', ')}.`);
+    const conflict = travel.work.filter(d => openSundays.includes(d) && fixed.has(0));
+    if (conflict.length) warns.push(`${e.name}: a folga fixa de domingo conflita com o domingo de viagem em ${conflict.join(', ')}.`);
+    if (target !== null && sunWork > target) {
+      warns.push(`${e.name}: trabalha ${sunWork} domingos, acima da regra de ${target}. Confira os ajustes manuais.`);
+    } else if (target === null && sunWork > 2) {
+      warns.push(`${e.name}: trabalha ${sunWork} domingos e ainda não tem regra definida. Confira o cadastro.`);
+    } else if (target !== null && !fixed.has(0) && sunWork < target && openSundays.length && openSundays.every(d => row[d])) {
+      warns.push(`${e.name}: trabalha ${sunWork} de ${target} domingos da regra. Confira as indisponibilidades.`);
+    }
+    weeks.filter(wk => wk.end - wk.start === 6).forEach(wk => {
+      const days = Array.from({ length: 7 }, (_, i) => wk.start + i);
+      const rest = days.filter(d => closedDays.has(d) || row[d] === 'folga' || row[d] === 'ferias').length;
+      if (rest < 2 && days.every(d => closedDays.has(d) || row[d]))
+        warns.push(`${e.name}: ${rest} de 2 dias de folga na semana de ${wk.start} a ${wk.end}.`);
     });
     // warnings: fora da disponibilidade
     const outDays = [];
@@ -604,7 +635,7 @@ function renderSummary() {
           <span class="stat">${folgas} folgas</span>
           ${ferias ? `<span class="stat">${ferias} férias</span>` : ''}
           <span class="stat">${Math.round(hours * 10) / 10}h no mês</span>
-          <span class="stat">dom: ${sunWork} trabalha / ${sunOff} folga</span>
+          <span class="stat">dom: ${sunWork} trabalha / ${sunOff} folga${fixed.has(0) ? ' • folga fixa' : target === null ? ' • regra não definida' : ` • regra: ${target}`}</span>
         </div></div></div>`;
   }).join('');
 
@@ -644,11 +675,16 @@ function renderSummary() {
     if (!state.employees.some(e => (sched[e.id] || {})[d])) continue;
     const working = state.employees.filter(e => isWork((sched[e.id] || {})[d]));
     const mt = sundayMatch(working);
-    const parts = Object.keys(mt.short).map(k => `${mt.short[k]} ${SUN_LABEL[k] || k}`);
-    if (working.length < sr.total) parts.push(`só ${working.length} pessoas no total (precisa de ${sr.total})`);
-    if (parts.length) sunHoles.push(`Domingo, dia ${d}: faltam ${parts.join(', ')}.`);
+    const parts = Object.entries(mt.short).map(([role, count]) => `${count} ${(count > 1 && SUN_PLURALS[role]) || SUN_LABEL[role] || role}`);
+    const total = working.length < sr.total ? `${working.length} de ${sr.total} pessoas no total` : '';
+    const details = [parts.length ? `vagas sem cobertura: ${parts.join(', ')}` : '', total].filter(Boolean);
+    if (details.length) sunHoles.push(`Domingo, dia ${d}: ${details.join('; ')}.`);
   }
   sunHoles.forEach(w => warns.push(w));
+  const pending = state.employees.filter(e => employeeSundayTarget(e.sundayRule) === null && !(e.fixedOff || []).includes(0));
+  if (pending.length && sundays.some(d => !closedDays.has(d) && state.employees.some(e => (sched[e.id] || {})[d]))) {
+    warns.push(`Regra de domingos não definida para ${pending.length} ${pending.length === 1 ? 'pessoa' : 'pessoas'}. Até preencher na aba Equipe, o gerador usa no máximo 2 domingos para esses perfis.`);
+  }
   renderCoverage();
 
   $('#summaryList').innerHTML = cards || '<div class="card"><div class="card-info"><div class="t1">Sem equipe ainda</div></div></div>';
@@ -663,18 +699,8 @@ function renderSummary() {
 }
 
 /* ---------- generate ---------- */
-const DEFAULT_PATTERN = '5x2';
-let genPattern = DEFAULT_PATTERN;
-function selectPattern(pattern) {
-  genPattern = pattern;
-  $$('#genPattern .seg-btn').forEach(x => {
-    const active = x.dataset.v === pattern;
-    x.classList.toggle('active', active);
-    x.setAttribute('aria-pressed', String(active));
-  });
-}
+const WEEKLY_REST_DAYS = 2;
 function openGen() {
-  selectPattern(DEFAULT_PATTERN);
   $('#genShifts').innerHTML = state.shifts.map((s, i) =>
     `<label class="check-line"><input type="checkbox" value="${s.id}" ${i < Math.min(2, state.shifts.length) ? 'checked' : ''}> ${esc(s.name)} (${fmtHour(s.start)}–${fmtHour(s.end)})</label>`).join('') ||
     '<p class="gen-label">Cadastre turnos na aba Turnos primeiro.</p>';
@@ -685,6 +711,80 @@ function openGen() {
 }
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 let lastGen = null;
+/* Decide os domingos do mês juntos, sem chamar ninguém acima da regra para cobrir vaga. */
+function planSundays(people, days, pools, travel, old, overwrite, rnd) {
+  const assigned = new Map(people.map(e => [e.id, new Set()]));
+  const can = new Map(people.map(e => [e.id, new Set()]));
+  const cap = e => employeeSundayTarget(e.sundayRule) ?? 2;
+  for (const e of people) for (const d of days) {
+    const before = old[e.id]?.[d];
+    if (before === 'ferias' || (!overwrite && before && !isWork(before))) continue;
+    if (!overwrite && isWork(before)) { assigned.get(e.id).add(d); continue; }
+    if (!pools.get(e.id).length || (e.fixedOff || []).includes(0) || travel.get(e.id).off.includes(d)) continue;
+    if (travel.get(e.id).work.includes(d)) assigned.get(e.id).add(d);
+    else can.get(e.id).add(d);
+  }
+  const shuffled = arr => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+    return out;
+  };
+  // Fluxo máximo: pessoa com saldo mensal -> um domingo -> uma função daquele dia.
+  // Quem já trabalha por viagem ou ajuste manual também pode ocupar uma vaga.
+  const graph = [[], []];
+  const node = () => graph.push([]) - 1;
+  function edge(a, b, capacity) {
+    const fwd = { to: b, rev: graph[b].length, capacity };
+    graph[b].push({ to: a, rev: graph[a].length, capacity: 0 });
+    graph[a].push(fwd);
+    return fwd;
+  }
+  const roles = new Map(days.map(d => [d, sunRules().roles.filter(r => r.min > 0).map(r => {
+    const target = node(); edge(target, 1, r.min); return { ...r, target };
+  })]));
+  function connect(from, e, d) {
+    const distinct = node();
+    const used = edge(from, distinct, 1);
+    roles.get(d).filter(r => e.roles.includes(r.role)).forEach(r => edge(distinct, r.target, 1));
+    return used;
+  }
+  people.forEach(e => assigned.get(e.id).forEach(d => connect(0, e, d)));
+  const placements = [];
+  for (const e of shuffled(people)) {
+    const room = cap(e) - assigned.get(e.id).size;
+    if (room <= 0) continue;
+    const balance = node(); edge(0, balance, room);
+    for (const d of shuffled(can.get(e.id))) placements.push({ e, d, used: connect(balance, e, d) });
+  }
+  function augment(at, seen) {
+    if (at === 1) return true;
+    seen.add(at);
+    for (const hop of graph[at]) {
+      if (hop.capacity <= 0 || seen.has(hop.to) || !augment(hop.to, seen)) continue;
+      hop.capacity--; graph[hop.to][hop.rev].capacity++; return true;
+    }
+    return false;
+  }
+  while (augment(0, new Set())) { /* uma vaga preenchida por caminho */ }
+  placements.forEach(({ e, d, used }) => { if (!used.capacity) assigned.get(e.id).add(d); });
+  const on = new Map(days.map(d => [d, people.filter(e => assigned.get(e.id).has(d)).length]));
+  const options = (e, d) => can.get(e.id).has(d) && !assigned.get(e.id).has(d) && assigned.get(e.id).size < cap(e);
+  function add(e, d) { assigned.get(e.id).add(d); on.set(d, on.get(d) + 1); }
+  // Primeiro completa o total diário. Depois busca os números individuais onde houver disponibilidade.
+  for (const d of [...days].sort((a, b) => on.get(a) - on.get(b))) {
+    while (on.get(d) < sunRules().total) {
+      const e = shuffled(people).filter(e => options(e, d)).sort((a, b) => assigned.get(a.id).size - assigned.get(b.id).size)[0];
+      if (!e) break;
+      add(e, d);
+    }
+  }
+  for (const e of shuffled(people)) {
+    if (employeeSundayTarget(e.sundayRule) === null) continue;
+    for (const d of shuffled(days).sort((a, b) => on.get(a) - on.get(b))) if (options(e, d)) add(e, d);
+  }
+  return assigned;
+}
+
 function runGen(again) {
   const redo = again === true && lastGen;
   const shiftIds = redo ? lastGen.shiftIds : $$('#genShifts input:checked').map(i => i.value);
@@ -692,13 +792,11 @@ function runGen(again) {
   const { y, m } = monthParts();
   const dim = daysInMonth(y, m);
   const weeks = weeksOfMonth(y, m);
-  const sundayRot = redo ? lastGen.sundayRot : $('#genSunday').checked;
   const overwrite = redo ? true : $('#genOverwrite').checked;
-  const pattern = redo ? lastGen.pattern : genPattern;
-  const need = pattern === '5x2' ? 2 : 1;
+  const need = WEEKLY_REST_DAYS;
   const closedDays = new Set();
   for (let d = 1; d <= dim; d++) if (holidayClosed(y, m, d)) closedDays.add(d);
-  lastGen = { shiftIds, sundayRot, pattern };
+  lastGen = { shiftIds };
   const seed = Math.floor(Math.random() * 1e9);
   const rnd = mulberry(seed);
   const gShift = Math.floor(rnd() * 7);
@@ -708,8 +806,14 @@ function runGen(again) {
     if (!h || JSON.stringify(h.schedule) !== JSON.stringify(prev)) pushHistory('Antes de gerar de novo (com seus ajustes)', prev);
   }
   const old = state.schedule[state.month] || {};
-  const n = Math.max(1, state.employees.length);
   const out = {};
+  const pools = new Map(state.employees.map(e => {
+    const selected = shiftIds.map(id => state.shifts.find(s => s.id === id)).filter(s => s && okShift(e, s));
+    return [e.id, selected.length ? selected : state.shifts.filter(s => okShift(e, s))];
+  }));
+  const travel = new Map(state.employees.map(e => [e.id, travelPlan(e, y, m)]));
+  const sundays = Array.from({ length: dim }, (_, i) => i + 1).filter(d => weekday(y, m, d) === 0 && !closedDays.has(d));
+  const sundayPlan = planSundays(state.employees, sundays, pools, travel, old, overwrite, rnd);
 
   // posição dentro do grupo da mesma função principal (escalona as folgas)
   const groupIdx = {}, groups = {};
@@ -724,59 +828,42 @@ function runGen(again) {
   state.employees.forEach((e, i) => {
     const gi = groupIdx[e.id];
     const map = overwrite ? {} : { ...(old[e.id] || {}) };
-    let pool = shiftIds.map(id => state.shifts.find(s => s.id === id)).filter(s => s && okShift(e, s));
-    if (!pool.length) pool = state.shifts.filter(s => okShift(e, s));
+    const pool = pools.get(e.id);
+    const fixed = new Set(e.fixedOff || []);
+    const tp = travel.get(e.id);
+    const sunWork = sundayPlan.get(e.id);
     if (!pool.length) { skipped.push(e.name); out[e.id] = map; return; }
     weeks.forEach((wk, wi) => {
       const days = [];
       for (let d = wk.start; d <= wk.end; d++) days.push(d);
-      let off1 = (gi + wi + (i % 2) + gShift) % 7;
-      if (sundayRot && (wi + gi) % Math.max(2, Math.ceil(n / 4)) === 0) off1 = 0;
+      const off1 = (gi + wi + (i % 2) + gShift) % 7;
       const preferred = [off1, (off1 + 3) % 7, (off1 + 1) % 7, (off1 + 4) % 7, (off1 + 2) % 7, (off1 + 5) % 7, (off1 + 6) % 7];
-      const fixed = new Set(e.fixedOff || []);
-      const offDays = new Set(days.filter(d => fixed.has(weekday(y, m, d)) || closedDays.has(d) || (!overwrite && ['folga', 'ferias'].includes(map[d]))));
+      const offDays = new Set(days.filter(d => fixed.has(weekday(y, m, d)) || closedDays.has(d) || tp.off.includes(d) ||
+        old[e.id]?.[d] === 'ferias' || (weekday(y, m, d) === 0 && !sunWork.has(d)) || (!overwrite && map[d] === 'folga')));
       // Na virada do mês, mantém o rodízio nas datas existentes sem presumir a escala do mês vizinho.
       const goal = days.length === 7 ? need : Math.max(days.length - (7 - need), Math.floor(days.length * need / 7));
       for (const wd of preferred) {
         if (offDays.size >= goal) break;
         const d = days.find(k => weekday(y, m, k) === wd);
-        if (d !== undefined && (overwrite || !map[d])) offDays.add(d);
+        if (d !== undefined && !sunWork.has(d) && (overwrite || !map[d])) offDays.add(d);
       }
       days.forEach(d => {
         if (closedDays.has(d)) { if (old[e.id]?.[d]) map[d] = old[e.id][d]; return; }
         if (!overwrite && map[d]) return;
-        map[d] = offDays.has(d) ? 'folga' : pool[(poolOff[e.id] + wi) % pool.length].id;
+        if (old[e.id]?.[d] === 'ferias') { map[d] = 'ferias'; return; }
+        map[d] = offDays.has(d) ? 'folga' : pool[tp.work.includes(d) ? 0 : (poolOff[e.id] + wi) % pool.length].id;
       });
     });
-    if (e.travel) {
-      const tp = travelPlan(e, y, m);
-      const offWeeks = new Set(tp.off.map(d => weeks.findIndex(w => d >= w.start && d <= w.end)));
-      // semanas com folga de viagem: as outras folgas viram trabalho
-      weeks.forEach((wk, wi) => {
-        if (!offWeeks.has(wi)) return;
-        for (let d = wk.start; d <= wk.end; d++) if (!closedDays.has(d) && map[d] === 'folga' && !tp.off.includes(d) && (overwrite || !old[e.id]?.[d])) map[d] = pool[0].id;
-      });
-      tp.work.forEach(d => { if (!closedDays.has(d) && (overwrite || !old[e.id]?.[d])) map[d] = pool[0].id; });
-      tp.off.forEach(d => { if (!closedDays.has(d) && (overwrite || !old[e.id]?.[d])) map[d] = 'folga'; });
-      // A viagem pode acrescentar folgas; não pode remover as duas folgas de uma semana completa no 5x2.
-      if (pattern === '5x2') weeks.filter(wk => wk.end - wk.start === 6).forEach(wk => {
-        const days = Array.from({ length: 7 }, (_, k) => wk.start + k);
-        let rest = days.filter(d => closedDays.has(d) || !isWork(map[d])).length;
-        for (const d of days.slice().reverse()) {
-          if (rest >= need) break;
-          if (!closedDays.has(d) && !tp.work.includes(d) && isWork(map[d]) && (overwrite || !old[e.id]?.[d])) { map[d] = 'folga'; rest++; }
-        }
-      });
-    }
     out[e.id] = map;
   });
 
   // Ajuste de cobertura sem cortar o descanso do modelo escolhido.
   function tryConvert(e, d, per) {
+    if (weekday(y, m, d) === 0) return false;
     const row = out[e.id];
     if (closedDays.has(d) || !row || row[d] !== 'folga' || (!overwrite && old[e.id]?.[d])) return false;
     if ((e.fixedOff || []).includes(weekday(y, m, d))) return false;
-    if (e.travel && travelPlan(e, y, m).off.includes(d)) return false;
+    if (travel.get(e.id).off.includes(d)) return false;
     const wk = weeks.find(w => d >= w.start && d <= w.end);
     let nf = 0;
     for (let k = wk.start; k <= wk.end; k++) if (closedDays.has(k) || row[k] === 'folga' || row[k] === 'ferias') nf++;
@@ -790,26 +877,6 @@ function runGen(again) {
     if (best > 6) { row[d] = 'folga'; return false; }
     return true;
   }
-  // domingo: garante as vagas (caixa, embalagem, salão, açougue, frios) e o total de pessoas
-  for (let d = 1; d <= dim; d++) {
-    if (closedDays.has(d) || weekday(y, m, d) !== 0) continue;
-    for (let it = 0; it < 25; it++) {
-      const working = state.employees.filter(e => isWork((out[e.id] || {})[d]));
-      const mt = sundayMatch(working);
-      const hasShort = Object.keys(mt.short).length > 0;
-      if (!hasShort && working.length >= sunRules().total) break;
-      const sunWorked = e => { let c = 0; for (let k = 1; k <= dim; k++) if (!closedDays.has(k) && weekday(y, m, k) === 0 && isWork((out[e.id] || {})[k])) c++; return c; };
-      const cands = state.employees.filter(e => (out[e.id] || {})[d] === 'folga')
-        .sort((a, b) => sunWorked(a) - sunWorked(b) || poolOff[a.id] - poolOff[b.id]);
-      let done = false;
-      for (const e of cands) {
-        if (hasShort && sundayMatch([...working, e]).filled <= mt.filled) continue;
-        if (tryConvert(e, d, 'any')) { done = true; break; }
-      }
-      if (!done) break;
-    }
-  }
-
   // cobertura mínima: remaneja quem já trabalha no dia para cobrir função/turno em falta (não mexe em folgas)
   for (let d = 1; d <= dim; d++) {
     if (closedDays.has(d)) continue;
@@ -840,7 +907,7 @@ function runGen(again) {
   }
 
   state.schedule[state.month] = out;
-  pushHistory('Escala gerada (' + pattern + ')', out);
+  pushHistory('Escala gerada (5x2)', out);
   save();
   $('#genBackdrop').hidden = true;
   renderMonth();
@@ -1346,6 +1413,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function initApp() {
   renderMonth();
   renderRoles();
+  renderEmployeeFixedOff();
   renderSwatches();
   renderShifts();
 
@@ -1396,12 +1464,15 @@ function initApp() {
     if ($('#empExtra').checked && pv === 'manha') extra.push('tarde');
     const pr = $('#empPause').value.trim();
     const pauseVal = pr === '' ? null : Math.max(0, Math.round(Number(pr)) || 0);
+    const rule = $('#empSundayRule').value;
+    const sundayRule = employeeSundayTarget(rule) !== null ? rule : null;
+    const fixedOff = $$('#empFixedOff input:checked').map(i => Number(i.value));
     if (editingEmp) {
       const e = state.employees.find(x => x.id === editingEmp);
-      if (e) { e.name = name; e.roles = roles; e.periods = periods; e.extra = extra; e.pause = pauseVal; }
+      if (e) Object.assign(e, { name, roles, periods, extra, pause: pauseVal, sundayRule, fixedOff });
       toast(name + ' atualizado(a).');
     } else {
-      state.employees.push({ id: uid(), name, roles, periods, extra, note: '', pause: pauseVal });
+      state.employees.push({ id: uid(), name, roles, periods, extra, note: '', pause: pauseVal, sundayRule, fixedOff });
       toast(name + ' entrou para a equipe.');
     }
     save();
@@ -1427,6 +1498,8 @@ function initApp() {
       $('#empName').value = e.name;
       $('#empPeriod').value = e.periods.join(',');
       $('#empPause').value = e.pause != null ? e.pause : '';
+      $('#empSundayRule').value = employeeSundayTarget(e.sundayRule) !== null ? e.sundayRule : '';
+      renderEmployeeFixedOff(e.fixedOff || []);
       $('#empExtra').checked = !!(e.extra && e.extra.length);
       $('#empSubmit').textContent = 'Salvar alterações';
       $('#empCancel').hidden = false;
@@ -1487,11 +1560,6 @@ function initApp() {
 
   // generate
   $('#genBtn').addEventListener('click', openGen);
-  $('#genPattern').addEventListener('click', ev => {
-    const b = ev.target.closest('.seg-btn');
-    if (!b) return;
-    selectPattern(b.dataset.v);
-  });
   $('#genRun').addEventListener('click', () => runGen());
   $('#regenBtn').addEventListener('click', () => {
     if (!lastGen) { openGen(); return; }
